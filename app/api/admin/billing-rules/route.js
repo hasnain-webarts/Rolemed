@@ -15,7 +15,7 @@ const NO_CACHE_HEADERS = {
 
 export async function GET(req) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'receptionist', 'pharmacist', 'lab-technician']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor', 'receptionist', 'pharmacist', 'lab-technician']);
     if (auth instanceof NextResponse) return auth;
 
     await connectDB();

@@ -52,6 +52,7 @@ const HospitalSettingSchema = new mongoose.Schema(
       dailyBedRateICU: { type: Number, default: 8000 },
       dailyBedRateEmergency: { type: Number, default: 2000 },
       standardConsultationFee: { type: Number, default: 1000 },
+      showTestPricesToDoctors: { type: Boolean, default: true },
     },
     updatedBy: {
       type: String,

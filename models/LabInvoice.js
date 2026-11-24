@@ -84,15 +84,30 @@ const LabInvoiceSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    advancePaid: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    paidAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    balanceDue: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     paymentStatus: {
       type: String,
-      enum: ['Paid', 'Unpaid', 'Waived'],
+      enum: ['Paid', 'Partially Paid', 'Unpaid', 'Waived'],
       default: 'Paid',
       index: true,
     },
     paymentMethod: {
       type: String,
-      enum: ['Cash', 'Card', 'Insurance', 'Pending'],
+      enum: ['Cash', 'Card', 'Credit/Debit Card', 'Bank Transfer', 'JazzCash', 'EasyPaisa', 'Insurance', 'Pending'],
       default: 'Cash',
     },
     date: {

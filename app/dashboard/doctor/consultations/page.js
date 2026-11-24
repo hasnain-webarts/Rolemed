@@ -102,6 +102,8 @@ function ConsultationsContent() {
   });
 
   const [selectedLabs, setSelectedLabs] = useState([]);
+  const [availableTests, setAvailableTests] = useState(STANDARD_LAB_TESTS);
+  const [showTestPrices, setShowTestPrices] = useState(true);
   const [successMsg, setSuccessMsg] = useState('');
   const [viewingDetails, setViewingDetails] = useState(null);
 
@@ -124,15 +126,25 @@ function ConsultationsContent() {
     let ignore = false;
     async function loadData() {
       try {
-        const [patRes, conRes] = await Promise.all([
+        const [patRes, conRes, labRes, settingsRes] = await Promise.all([
           fetch('/api/patients'),
           fetch('/api/consultations'),
+          fetch('/api/lab/tests?activeOnly=true').catch(() => null),
+          fetch('/api/admin/billing-rules').catch(() => null),
         ]);
 
         const patData = await patRes.json();
         const conData = await conRes.json();
+        const labData = labRes ? await labRes.json().catch(() => null) : null;
+        const settingsData = settingsRes ? await settingsRes.json().catch(() => null) : null;
 
         if (!ignore) {
+          if (labData?.success && Array.isArray(labData.tests) && labData.tests.length > 0) {
+            setAvailableTests(labData.tests);
+          }
+          if (settingsData?.success && settingsData.settings?.pricingRules) {
+            setShowTestPrices(settingsData.settings.pricingRules.showTestPricesToDoctors !== false);
+          }
           if (patData.success) {
             let patientList = (patData.patients || []).map((p) => ({
               id: p.patientId,
@@ -476,21 +488,38 @@ function ConsultationsContent() {
                 <span className="block text-body-sm text-outline mb-2 font-semibold flex items-center gap-1.5">
                   <FlaskConical className="text-primary w-4 h-4" /> Recommend Lab Investigations
                 </span>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 bg-surface-container/20 p-3 rounded-xl border border-outline-variant/10">
-                  {STANDARD_LAB_TESTS.map((test) => (
-                    <label
-                      key={test.id}
-                      className="flex items-center gap-2 text-body-sm text-on-surface-variant cursor-pointer py-1 hover:text-on-surface transition-colors"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedLabs.includes(test.name)}
-                        onChange={() => handleLabToggle(test.name)}
-                        className="rounded border-outline-variant text-primary focus:ring-primary w-4 h-4 cursor-pointer"
-                      />
-                      <span>{test.name}</span>
-                    </label>
-                  ))}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 bg-surface-container/20 p-3 rounded-xl border border-outline-variant/10 max-h-60 overflow-y-auto">
+                  {availableTests.map((test) => {
+                    const tName = test.testName || test.name;
+                    const tCode = test.testCode || test.id || tName;
+                    const isSelected = selectedLabs.includes(tName);
+
+                    return (
+                      <label
+                        key={tCode}
+                        className={`flex items-center justify-between gap-2 text-body-sm cursor-pointer p-2 rounded-lg transition-colors border ${
+                          isSelected
+                            ? "bg-primary-container/20 border-primary/30 text-primary font-semibold"
+                            : "border-transparent hover:bg-surface-container/40 text-on-surface-variant"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => handleLabToggle(tName)}
+                            className="rounded border-outline-variant text-primary focus:ring-primary w-4 h-4 cursor-pointer shrink-0"
+                          />
+                          <span className="truncate text-xs">{tName}</span>
+                        </div>
+                        {showTestPrices && test.price !== undefined && (
+                          <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full shrink-0">
+                            Rs. {test.price}
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 

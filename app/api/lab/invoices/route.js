@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import connectDB from '@/db/connectDB';
 import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import LabInvoice from '@/models/LabInvoice';
+import LabOrder from '@/models/LabOrder';
 import Counter from '@/models/Counter';
 import escapeRegex from '@/lib/escapeRegex';
 
@@ -157,6 +158,19 @@ export async function POST(req) {
 
     const numericDiscount = Math.max(0, parseFloat(discount) || 0);
     const finalTotal = Math.max(0, Math.round((calculatedSubtotal - numericDiscount) * 100) / 100);
+    const numericAdvance = Math.max(0, parseFloat(body.advancePaid || 0));
+    const cappedAdvance = Math.min(finalTotal, numericAdvance);
+    const balanceRemaining = Math.max(0, Math.round((finalTotal - cappedAdvance) * 100) / 100);
+
+    let derivedStatus = paymentStatus;
+    if (balanceRemaining <= 0) {
+      derivedStatus = 'Paid';
+    } else if (cappedAdvance > 0) {
+      derivedStatus = 'Partially Paid';
+    } else {
+      derivedStatus = 'Unpaid';
+    }
+
     const invoiceId = (body.invoiceId && String(body.invoiceId).trim())
       ? String(body.invoiceId).trim().toUpperCase()
       : await getNextLabInvoiceId();
@@ -171,12 +185,26 @@ export async function POST(req) {
       subtotal: Math.round(calculatedSubtotal * 100) / 100,
       discount: numericDiscount,
       totalAmount: finalTotal,
-      paymentStatus,
+      advancePaid: cappedAdvance,
+      paidAmount: cappedAdvance > 0 ? cappedAdvance : (derivedStatus === 'Paid' ? finalTotal : 0),
+      balanceDue: balanceRemaining,
+      paymentStatus: derivedStatus,
       paymentMethod,
       billedBy: user?.name || body.billedBy || billedBy || 'Laboratory Technologist',
       notes: notes.trim(),
       date: new Date().toISOString().split('T')[0],
     });
+
+    // Synchronize associated LabOrder billing state
+    if (orderId && String(orderId).trim()) {
+      await LabOrder.findOneAndUpdate(
+        { orderId: orderId.toUpperCase().trim() },
+        {
+          billingStatus: derivedStatus === 'Paid' ? 'Paid' : (cappedAdvance > 0 ? 'Advance Paid' : 'Unbilled'),
+          invoiceId,
+        }
+      ).catch((err) => console.warn('[LabOrder Billing Sync Warn]:', err.message));
+    }
 
     return NextResponse.json(
       {

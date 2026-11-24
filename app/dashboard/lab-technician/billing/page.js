@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { useSession } from 'next-auth/react';
+import { useSearchParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
   Search,
   Receipt,
@@ -18,13 +20,21 @@ import {
   ChevronDown,
   User,
   FlaskConical,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
+  ShieldCheck,
+  Coins,
+  Banknote,
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
 import BillingDesk from '@/components/BillingDesk';
+import PatientDossierPrintModal from '@/components/PatientDossierPrintModal';
 
-// Standard Laboratory Diagnostic Catalog in Pakistani Rupees (PKR)
-export const LAB_CATALOG = [
+// Fallback Standard Diagnostic Catalog in PKR
+const FALLBACK_LAB_CATALOG = [
   { testCode: 'T-CBC', testName: 'Complete Blood Count (CBC) with ESR', category: 'Hematology', price: 950 },
   { testCode: 'T-FBS', testName: 'Fasting Blood Sugar (FBS)', category: 'Biochemistry', price: 350 },
   { testCode: 'T-HBA1C', testName: 'Glycated Hemoglobin (HbA1c)', category: 'Biochemistry', price: 1400 },
@@ -39,9 +49,18 @@ export const LAB_CATALOG = [
   { testCode: 'T-DENGUE', testName: 'Dengue NS1 Antigen & Serology', category: 'Microbiology', price: 1800 },
 ];
 
-export default function LabBillingPage() {
+function LabBillingInner() {
   const { data: session } = useSession();
-  const [billingView, setBillingView] = useState('hospital'); // 'hospital' | 'catalog'
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryOrderId = searchParams.get('orderId');
+  const queryPatientId = searchParams.get('patientId');
+
+  // Default to specialized Diagnostic Catalog POS
+  const [billingView, setBillingView] = useState('catalog'); // 'catalog' | 'hospital'
+
+  // Data states
+  const [catalog, setCatalog] = useState(FALLBACK_LAB_CATALOG);
   const [patients, setPatients] = useState([]);
   const [labOrders, setLabOrders] = useState([]);
   const [invoices, setInvoices] = useState([]);
@@ -64,6 +83,7 @@ export default function LabBillingPage() {
   const [selectedOrderId, setSelectedOrderId] = useState('');
   const [orderSearch, setOrderSearch] = useState('');
   const [isOrderDropdownOpen, setIsOrderDropdownOpen] = useState(false);
+  const [orderImportWarning, setOrderImportWarning] = useState(null); // { type: 'in-progress'|'completed', order }
   const orderDropdownRef = useRef(null);
 
   // Patient Selection
@@ -78,16 +98,23 @@ export default function LabBillingPage() {
   const [selectedTests, setSelectedTests] = useState([]);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [customDiscount, setCustomDiscount] = useState(0);
+  const [advancePayment, setAdvancePayment] = useState(0);
   const [paymentStatus, setPaymentStatus] = useState('Paid');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [notes, setNotes] = useState('');
 
+  // Completed Queue filter state
+  const [completedQueueFilter, setCompletedQueueFilter] = useState('all'); // 'all' | 'due' | 'paid'
+
+  // Modals
+  const [viewingInvoice, setViewingInvoice] = useState(null);
+  const [dossierPatientId, setDossierPatientId] = useState(null);
+
   // Table Filters & Ledger Search
   const [ledgerSearch, setLedgerSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [viewingInvoice, setViewingInvoice] = useState(null);
 
-  // Close dropdowns on click outside
+  // Close dropdowns on outside click
   useEffect(() => {
     function handleClickOutside(event) {
       if (orderDropdownRef.current && !orderDropdownRef.current.contains(event.target)) {
@@ -101,25 +128,30 @@ export default function LabBillingPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Fetch Live Data with Cache Elimination
+  // Fetch Live Data (Diagnostic Catalog, Patients, Lab Orders, Invoices)
   useEffect(() => {
     let ignore = false;
     async function loadData() {
       setIsLoading(true);
       try {
-        const [patientsRes, ordersRes, invoicesRes] = await Promise.all([
+        const [testsRes, patientsRes, ordersRes, invoicesRes] = await Promise.all([
+          fetch('/api/lab/tests?activeOnly=true', { cache: 'no-store' }),
           fetch('/api/patients?limit=150', { cache: 'no-store' }),
           fetch('/api/lab-orders?limit=150', { cache: 'no-store' }),
           fetch('/api/lab/invoices?limit=150', { cache: 'no-store' }),
         ]);
 
-        const [patientsData, ordersData, invoicesData] = await Promise.all([
-          patientsRes.json(),
-          ordersRes.json(),
-          invoicesRes.json(),
+        const [testsData, patientsData, ordersData, invoicesData] = await Promise.all([
+          testsRes.json().catch(() => ({ success: false })),
+          patientsRes.json().catch(() => ({ success: false })),
+          ordersRes.json().catch(() => ({ success: false })),
+          invoicesRes.json().catch(() => ({ success: false })),
         ]);
 
         if (!ignore) {
+          if (testsData.success && Array.isArray(testsData.tests) && testsData.tests.length > 0) {
+            setCatalog(testsData.tests);
+          }
           if (patientsData.success) {
             setPatients(patientsData.patients || []);
           }
@@ -149,10 +181,92 @@ export default function LabBillingPage() {
     };
   }, [refreshKey]);
 
-  // Filtered Lab Orders for Combobox
+  // Handle URL Query Params (?orderId=...&patientId=...)
+  useEffect(() => {
+    if (!queryOrderId && !queryPatientId) return;
+    if (labOrders.length === 0 && patients.length === 0) return;
+
+    const timer = setTimeout(() => {
+      if (queryOrderId) {
+        const ord = labOrders.find(
+          (o) => (o.orderId || o._id || '').toString().toUpperCase() === queryOrderId.toUpperCase()
+        );
+        if (ord) {
+          setSelectedOrderId(ord.orderId);
+          // Find matched patient
+          const p = patients.find(
+            (pat) => (pat.patientId || '').toUpperCase() === (ord.patientId || '').toUpperCase()
+          );
+          if (p) {
+            setSelectedPatient(p);
+            setIsWalkIn(false);
+          } else {
+            setSelectedPatient(null);
+            setIsWalkIn(true);
+            setWalkInName(ord.patientName || 'Patient');
+          }
+
+          // Match test from catalog
+          const matched = catalog.find(
+            (t) =>
+              t.testName.toLowerCase().includes((ord.testName || '').toLowerCase()) ||
+              (ord.testName || '').toLowerCase().includes(t.testName.toLowerCase())
+          );
+
+          if (matched) {
+            setSelectedTests([matched]);
+          } else {
+            setSelectedTests([
+              {
+                testCode: 'T-REQ',
+                testName: ord.testName || 'Diagnostic Investigation',
+                category: 'Diagnostic Order',
+                price: 1000,
+              },
+            ]);
+          }
+
+          // Check if invoice already exists for this order
+          const existingInv = invoices.find(
+            (inv) => (inv.orderId || '').toUpperCase() === ord.orderId.toUpperCase()
+          );
+          if (existingInv) {
+            setCustomDiscount(existingInv.discount || 0);
+            setAdvancePayment(existingInv.advancePaid || existingInv.paidAmount || 0);
+            setNotes(`Settling invoice for ${ord.orderId} (Prior Inv: ${existingInv.invoiceId})`);
+          } else {
+            setNotes(`Order ${ord.orderId} - Dr. ${ord.doctorName || 'Consultant'}`);
+          }
+        }
+      } else if (queryPatientId) {
+        const p = patients.find(
+          (pat) => (pat.patientId || '').toUpperCase() === queryPatientId.toUpperCase()
+        );
+        if (p) {
+          setSelectedPatient(p);
+          setIsWalkIn(false);
+        }
+      }
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [queryOrderId, queryPatientId, labOrders, patients, invoices, catalog]);
+
+  // SMART AUTO-IMPORT: List ONLY New / Pending orders that have not been fully billed
+  const newOrdersToBill = useMemo(() => {
+    return labOrders.filter((ord) => {
+      // Must be Pending and not fully Paid
+      const isPending = ord.status === 'Pending';
+      const isNotBilled = ord.billingStatus !== 'Paid';
+      return isPending && isNotBilled;
+    });
+  }, [labOrders]);
+
+  // Filtered Orders for Combobox Search
   const filteredOrders = useMemo(() => {
-    if (!orderSearch.trim()) return labOrders;
+    if (!orderSearch.trim()) return newOrdersToBill;
     const q = orderSearch.toLowerCase().trim();
+    // Search across all lab orders to allow detecting if an order is in-progress or completed
     return labOrders.filter((ord) => {
       const orderId = (ord.orderId || '').toLowerCase();
       const pName = (ord.patientName || '').toLowerCase();
@@ -160,7 +274,7 @@ export default function LabBillingPage() {
       const testName = (ord.testName || '').toLowerCase();
       return orderId.includes(q) || pName.includes(q) || pId.includes(q) || testName.includes(q);
     });
-  }, [labOrders, orderSearch]);
+  }, [labOrders, newOrdersToBill, orderSearch]);
 
   // Filtered Patients for Combobox
   const filteredPatients = useMemo(() => {
@@ -177,28 +291,49 @@ export default function LabBillingPage() {
 
   // Filtered Diagnostic Catalog
   const filteredCatalog = useMemo(() => {
-    if (!catalogSearch.trim()) return LAB_CATALOG;
+    if (!catalogSearch.trim()) return catalog;
     const q = catalogSearch.toLowerCase().trim();
-    return LAB_CATALOG.filter((test) => {
+    return catalog.filter((test) => {
       return (
         test.testName.toLowerCase().includes(q) ||
         test.testCode.toLowerCase().includes(q) ||
-        test.category.toLowerCase().includes(q)
+        (test.category || '').toLowerCase().includes(q)
       );
     });
-  }, [catalogSearch]);
+  }, [catalog, catalogSearch]);
 
-  // 1-Click Auto-Import from Doctor Lab Order
-  const handleImportOrder = () => {
-    if (!selectedOrderId) return;
-    const order = labOrders.find(
-      (o) => (o.orderId || '').toUpperCase() === selectedOrderId.toUpperCase()
-    );
-    if (!order) return;
+  // Handle Selection of Doctor Order from dropdown
+  const handleSelectOrder = (ord) => {
+    setOrderSearch('');
+    setIsOrderDropdownOpen(false);
 
-    // Set Patient
+    // Rule 6: If In Progress -> show warning and redirect option
+    if (ord.status === 'In Progress') {
+      setOrderImportWarning({
+        type: 'in-progress',
+        order: ord,
+        message: `Order ${ord.orderId} is currently In Progress / Under Analysis. Specimen has been collected. Please process findings in Test Requests before final billing.`,
+      });
+      setSelectedOrderId('');
+      return;
+    }
+
+    // Rule 6: If Completed -> inform user
+    if (ord.status === 'Completed') {
+      setOrderImportWarning({
+        type: 'completed',
+        order: ord,
+        message: `Order ${ord.orderId} is Completed & Released. You can settle balance and print official findings in the 'Completed Tests Queue' below.`,
+      });
+    } else {
+      setOrderImportWarning(null);
+    }
+
+    setSelectedOrderId(ord.orderId);
+
+    // Auto-match patient
     const matchedPatient = patients.find(
-      (p) => (p.patientId || '').toUpperCase() === (order.patientId || '').toUpperCase()
+      (p) => (p.patientId || '').toUpperCase() === (ord.patientId || '').toUpperCase()
     );
 
     if (matchedPatient) {
@@ -207,35 +342,34 @@ export default function LabBillingPage() {
     } else {
       setSelectedPatient(null);
       setIsWalkIn(true);
-      setWalkInName(order.patientName || 'Walk-in Patient');
+      setWalkInName(ord.patientName || 'Walk-in Patient');
     }
 
     // Match Test from catalog
-    const matchedTest = LAB_CATALOG.find(
+    const matchedTest = catalog.find(
       (t) =>
-        t.testName.toLowerCase().includes(order.testName.toLowerCase()) ||
-        order.testName.toLowerCase().includes(t.testName.toLowerCase())
+        t.testName.toLowerCase().includes((ord.testName || '').toLowerCase()) ||
+        (ord.testName || '').toLowerCase().includes(t.testName.toLowerCase())
     );
 
     if (matchedTest) {
       if (!selectedTests.some((t) => t.testCode === matchedTest.testCode)) {
-        setSelectedTests((prev) => [...prev, matchedTest]);
+        setSelectedTests([matchedTest]);
       }
     } else {
-      // Add custom order test at reasonable fallback
       const customTestObj = {
         testCode: 'T-CUST',
-        testName: order.testName,
+        testName: ord.testName || 'Diagnostic Investigation',
         category: 'Diagnostic Order',
         price: 1000,
       };
       if (!selectedTests.some((t) => t.testName === customTestObj.testName)) {
-        setSelectedTests((prev) => [...prev, customTestObj]);
+        setSelectedTests([customTestObj]);
       }
     }
 
-    setNotes(`Billed from Doctor Lab Order: ${order.orderId} (Dr. ${order.doctorName || 'Consultant'})`);
-    setSuccessMsg(`Auto-imported doctor order ${order.orderId} for ${order.patientName}!`);
+    setNotes(`Doctor Order: ${ord.orderId} (Dr. ${ord.doctorName || 'Consultant'})`);
+    setSuccessMsg(`Auto-imported doctor order ${ord.orderId} for ${ord.patientName}!`);
     setTimeout(() => setSuccessMsg(''), 4000);
   };
 
@@ -261,7 +395,9 @@ export default function LabBillingPage() {
   }, [selectedTests]);
 
   const discountPKR = Math.max(0, parseFloat(customDiscount) || 0);
-  const totalPKR = Math.max(0, Math.round((subtotalPKR - discountPKR) * 100) / 100);
+  const netPayablePKR = Math.max(0, Math.round((subtotalPKR - discountPKR) * 100) / 100);
+  const advancePaidPKR = Math.max(0, parseFloat(advancePayment) || 0);
+  const balanceDuePKR = Math.max(0, Math.round((netPayablePKR - advancePaidPKR) * 100) / 100);
 
   // Submit Invoice to MongoDB
   const handleCreateInvoice = async (e) => {
@@ -282,6 +418,16 @@ export default function LabBillingPage() {
       return;
     }
 
+    // Determine derived payment status and paid amount
+    let derivedPaymentStatus = paymentStatus;
+    if (advancePaidPKR > 0 && advancePaidPKR < netPayablePKR) {
+      derivedPaymentStatus = 'Partially Paid';
+    } else if (advancePaidPKR >= netPayablePKR && netPayablePKR > 0) {
+      derivedPaymentStatus = 'Paid';
+    }
+
+    const paidAmount = derivedPaymentStatus === 'Paid' ? netPayablePKR : advancePaidPKR;
+
     setIsSubmitting(true);
     try {
       const payload = {
@@ -291,7 +437,10 @@ export default function LabBillingPage() {
         orderId: selectedOrderId || '',
         tests: selectedTests,
         discount: discountPKR,
-        paymentStatus,
+        advancePaid: advancePaidPKR,
+        paidAmount,
+        balanceDue: balanceDuePKR,
+        paymentStatus: derivedPaymentStatus,
         paymentMethod,
         notes,
         billedBy: session?.user?.name ? `${session.user.name}, Lab Specialist` : 'Lab Specialist',
@@ -308,22 +457,24 @@ export default function LabBillingPage() {
         throw new Error(data.error || 'Failed to compile lab invoice');
       }
 
-      setSuccessMsg(`Invoice ${data.invoice.invoiceId} generated successfully in PKR!`);
+      setSuccessMsg(`Invoice ${data.invoice.invoiceId} generated successfully! Collected: Rs. ${paidAmount.toLocaleString()}, Balance: Rs. ${balanceDuePKR.toLocaleString()}.`);
 
       // Reset Form
       setSelectedOrderId('');
       setOrderSearch('');
+      setOrderImportWarning(null);
       setSelectedPatient(null);
       setPatientSearch('');
       setIsWalkIn(false);
       setWalkInName('');
       setSelectedTests([]);
       setCustomDiscount(0);
+      setAdvancePayment(0);
       setPaymentStatus('Paid');
       setPaymentMethod('Cash');
       setNotes('');
 
-      // Refresh Ledger
+      // Refresh data
       setRefreshKey((k) => k + 1);
 
       setTimeout(() => {
@@ -334,6 +485,28 @@ export default function LabBillingPage() {
       setErrorMsg(err.message || 'Error creating invoice. Please try again.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // 1-Click Collect Balance on an existing invoice
+  const handleCollectBalance = async (inv) => {
+    try {
+      const res = await fetch(`/api/lab/invoices/${inv.invoiceId || inv._id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ collectBalance: true, paymentMethod }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to settle balance');
+      }
+
+      setSuccessMsg(`Balance of Rs. ${(inv.balanceDue || 0).toLocaleString()} collected for ${inv.patientName} (${inv.invoiceId}). Status marked Paid!`);
+      setRefreshKey((k) => k + 1);
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to settle balance.');
+      setTimeout(() => setErrorMsg(''), 4000);
     }
   };
 
@@ -387,6 +560,59 @@ export default function LabBillingPage() {
     }
   };
 
+  // Completed Orders Queue (for Settlement & Printing cards)
+  const completedOrdersWithBilling = useMemo(() => {
+    const completedOrders = labOrders.filter((o) => o.status === 'Completed');
+    return completedOrders.map((ord) => {
+      // Find matching invoice if any
+      const matchingInv = invoices.find(
+        (inv) =>
+          (inv.orderId && inv.orderId.toUpperCase() === ord.orderId.toUpperCase()) ||
+          (inv.patientId && inv.patientId.toUpperCase() === ord.patientId.toUpperCase() &&
+            inv.tests?.some((t) => t.testName?.toLowerCase().includes((ord.testName || '').toLowerCase())))
+      );
+
+      let status = 'Unpaid';
+      let balanceDue = 1500; // standard estimate if no invoice
+      let advancePaid = 0;
+      let totalAmount = 1500;
+
+      if (matchingInv) {
+        status = matchingInv.paymentStatus || 'Paid';
+        balanceDue = matchingInv.balanceDue !== undefined ? matchingInv.balanceDue : (status === 'Paid' ? 0 : matchingInv.totalAmount);
+        advancePaid = matchingInv.advancePaid || 0;
+        totalAmount = matchingInv.totalAmount || 0;
+      } else if (ord.billingStatus === 'Paid') {
+        status = 'Paid';
+        balanceDue = 0;
+      } else if (ord.billingStatus === 'Advance Paid') {
+        status = 'Partially Paid';
+      }
+
+      return {
+        order: ord,
+        invoice: matchingInv,
+        status,
+        balanceDue,
+        advancePaid,
+        totalAmount,
+      };
+    });
+  }, [labOrders, invoices]);
+
+  // Filtered Completed Queue
+  const filteredCompletedQueue = useMemo(() => {
+    return completedOrdersWithBilling.filter((item) => {
+      if (completedQueueFilter === 'due') {
+        return item.status === 'Unpaid' || item.status === 'Partially Paid' || item.balanceDue > 0;
+      }
+      if (completedQueueFilter === 'paid') {
+        return item.status === 'Paid' && item.balanceDue === 0;
+      }
+      return true;
+    });
+  }, [completedOrdersWithBilling, completedQueueFilter]);
+
   // Filtered Ledger List
   const filteredInvoices = useMemo(() => {
     return invoices.filter((inv) => {
@@ -413,6 +639,7 @@ export default function LabBillingPage() {
     });
   }, [invoices, statusFilter, ledgerSearch]);
 
+  // View Switcher (Hospital Cashier Desk view)
   if (billingView === 'hospital') {
     return (
       <div className="flex flex-col h-screen overflow-hidden">
@@ -420,19 +647,19 @@ export default function LabBillingPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setBillingView('hospital')}
-              className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary text-white shadow-xs flex items-center gap-1.5"
-            >
-              <CreditCard className="w-3.5 h-3.5" />
-              <span>Hospital Cashier Desk</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setBillingView('catalog')}
-              className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1.5 transition"
+              className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary text-white shadow-xs flex items-center gap-1.5"
             >
               <FlaskConical className="w-3.5 h-3.5" />
               <span>Diagnostic Catalog POS</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillingView('hospital')}
+              className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1.5 transition"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>Hospital Cashier Desk Active</span>
             </button>
           </div>
           <span className="text-[11px] font-semibold text-slate-400">
@@ -456,20 +683,35 @@ export default function LabBillingPage() {
 
       <main className="flex-1 flex flex-col min-w-0">
         <div className="p-6 md:p-8 space-y-6 flex-1">
-          {/* Switcher Bar */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setBillingView('hospital')}
-              className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1.5 border border-slate-200 transition"
-            >
-              <CreditCard className="w-3.5 h-3.5" />
-              <span>Switch to Hospital Cashier Desk</span>
-            </button>
-            <span className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary text-white shadow-xs flex items-center gap-1.5">
-              <FlaskConical className="w-3.5 h-3.5" />
-              <span>Diagnostic Catalog POS Active</span>
-            </span>
+          {/* Top Switcher Bar */}
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary text-white shadow-xs flex items-center gap-1.5">
+                <FlaskConical className="w-3.5 h-3.5" />
+                <span>Diagnostic Catalog POS Active</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setBillingView('hospital')}
+                className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1.5 border border-slate-200 transition"
+                title="Switch to consolidated hospital cashier desk"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>Switch to Hospital Cashier Desk</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setRefreshKey((k) => k + 1)}
+                disabled={isLoading}
+                className="cursor-pointer px-3.5 py-2 border border-outline-variant/30 rounded-xl text-xs font-semibold hover:bg-surface-container flex items-center gap-2 transition-all disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                Refresh Data
+              </button>
+            </div>
           </div>
 
           {/* Header */}
@@ -484,22 +726,10 @@ export default function LabBillingPage() {
                     Diagnostic Invoicing &amp; Cashier POS
                   </h1>
                   <p className="text-sm text-outline">
-                    Generate diagnostic patient bills in PKR, auto-import doctor lab orders, and manage receipts.
+                    Generate diagnostic patient bills in PKR, collect advance payments, auto-import doctor lab orders, and manage settlements.
                   </p>
                 </div>
               </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setRefreshKey((k) => k + 1)}
-                disabled={isLoading}
-                className="cursor-pointer px-3.5 py-2 border border-outline-variant/30 rounded-xl text-xs font-semibold hover:bg-surface-container flex items-center gap-2 transition-all disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                Refresh Data
-              </button>
             </div>
           </div>
 
@@ -566,7 +796,7 @@ export default function LabBillingPage() {
               <p className="text-2xl font-black font-headline text-emerald-600 dark:text-emerald-400">
                 {summaryStats.paidCount}
               </p>
-              <p className="text-[11px] text-outline mt-0.5">Settled at reception/cashier</p>
+              <p className="text-[11px] text-outline mt-0.5">Settled at counter</p>
             </div>
 
             <div className="p-4 rounded-2xl bg-surface-container-lowest border border-outline-variant/10 shadow-sm">
@@ -577,8 +807,172 @@ export default function LabBillingPage() {
               <p className="text-2xl font-black font-headline text-amber-600 dark:text-amber-400">
                 {summaryStats.unpaidCount}
               </p>
-              <p className="text-[11px] text-outline mt-0.5">Pending collection</p>
+              <p className="text-[11px] text-outline mt-0.5">Pending settlement</p>
             </div>
+          </div>
+
+          {/* SECTION: Completed Diagnostic Tests Queue (Payment Settlement & Printing) */}
+          <div className="bg-surface-container-lowest p-5 md:p-6 rounded-2xl border border-outline-variant/10 shadow-sm space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-outline-variant/10 pb-3">
+              <div>
+                <h2 className="text-base font-bold font-headline flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                  Completed Tests — Settlement &amp; Reporting Queue
+                </h2>
+                <p className="text-xs text-outline">
+                  Patients with finalized diagnostic findings awaiting fee settlement or official report printing.
+                </p>
+              </div>
+
+              {/* Filter Tabs */}
+              <div className="flex items-center gap-1.5 p-1 bg-surface-container/40 rounded-xl border border-outline-variant/20">
+                <button
+                  type="button"
+                  onClick={() => setCompletedQueueFilter('all')}
+                  className={`cursor-pointer px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                    completedQueueFilter === 'all'
+                      ? 'bg-surface-container-lowest text-primary shadow-xs'
+                      : 'text-outline hover:text-on-surface'
+                  }`}
+                >
+                  All Completed ({completedOrdersWithBilling.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompletedQueueFilter('due')}
+                  className={`cursor-pointer px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                    completedQueueFilter === 'due'
+                      ? 'bg-surface-container-lowest text-amber-600 dark:text-amber-400 shadow-xs'
+                      : 'text-outline hover:text-on-surface'
+                  }`}
+                >
+                  Balance Due ({completedOrdersWithBilling.filter((i) => i.balanceDue > 0).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompletedQueueFilter('paid')}
+                  className={`cursor-pointer px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                    completedQueueFilter === 'paid'
+                      ? 'bg-surface-container-lowest text-emerald-600 dark:text-emerald-400 shadow-xs'
+                      : 'text-outline hover:text-on-surface'
+                  }`}
+                >
+                  Settled / Ready ({completedOrdersWithBilling.filter((i) => i.balanceDue === 0).length})
+                </button>
+              </div>
+            </div>
+
+            {/* Completed Cards Deck */}
+            {filteredCompletedQueue.length === 0 ? (
+              <div className="py-8 text-center text-xs text-outline border border-dashed border-outline-variant/20 rounded-xl">
+                No completed test orders found under this filter.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredCompletedQueue.map(({ order, invoice, status, balanceDue, advancePaid, totalAmount }) => (
+                  <div
+                    key={order.orderId || order._id}
+                    className="p-4 rounded-xl border border-outline-variant/20 bg-surface-container/20 hover:border-primary/40 transition-all flex flex-col justify-between space-y-3"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="font-mono font-bold text-xs text-primary">{order.orderId}</span>
+                          <h3 className="font-bold text-sm text-on-surface mt-0.5">{order.patientName}</h3>
+                          <p className="text-[10px] text-outline">
+                            ID: {order.patientId} • Dr. {order.doctorName || 'Consultant'}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            status === 'Paid'
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                              : status === 'Partially Paid'
+                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30'
+                              : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                          }`}
+                        >
+                          {status}
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 p-2 bg-surface-container-lowest rounded-lg border border-outline-variant/10 text-xs space-y-1">
+                        <div className="flex justify-between">
+                          <span className="text-outline text-[11px]">Test:</span>
+                          <span className="font-semibold text-on-surface truncate max-w-[160px]">
+                            {order.testName}
+                          </span>
+                        </div>
+                        {advancePaid > 0 && (
+                          <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                            <span className="text-[11px]">Advance Paid:</span>
+                            <span className="font-bold">Rs. {advancePaid.toLocaleString()}</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between items-center border-t border-outline-variant/10 pt-1">
+                          <span className="text-outline text-[11px]">Balance Due:</span>
+                          <span
+                            className={`font-black ${
+                              balanceDue > 0
+                                ? 'text-amber-600 dark:text-amber-400 text-sm'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                            }`}
+                          >
+                            Rs. {balanceDue.toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Actions */}
+                    <div className="pt-2 border-t border-outline-variant/10 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDossierPatientId(order.patientId)}
+                        className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container font-bold text-[11px] transition-all flex items-center gap-1"
+                        title="Print official report / dossier"
+                      >
+                        <Printer className="w-3 h-3 text-primary" />
+                        <span>Print Report</span>
+                      </button>
+
+                      {balanceDue > 0 ? (
+                        invoice ? (
+                          <button
+                            type="button"
+                            onClick={() => handleCollectBalance(invoice)}
+                            className="cursor-pointer px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px] hover:bg-emerald-700 transition-all flex items-center gap-1 shadow-xs"
+                          >
+                            <Banknote className="w-3 h-3" />
+                            <span>Collect Rs. {balanceDue.toLocaleString()}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectOrder(order)}
+                            className="cursor-pointer px-3 py-1.5 rounded-lg bg-primary text-on-primary font-bold text-[11px] hover:opacity-90 transition-all flex items-center gap-1 shadow-xs"
+                          >
+                            <Receipt className="w-3 h-3" />
+                            <span>Create Bill</span>
+                          </button>
+                        )
+                      ) : (
+                        invoice && (
+                          <button
+                            type="button"
+                            onClick={() => setViewingInvoice(invoice)}
+                            className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container text-[11px] font-semibold flex items-center gap-1"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Receipt</span>
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Main Grid: Invoice Generator Form (Left) & Diagnostic Test Checklist (Right) */}
@@ -587,110 +981,127 @@ export default function LabBillingPage() {
             <div className="lg:col-span-6 bg-surface-container-lowest p-5 md:p-6 rounded-2xl border border-outline-variant/10 shadow-sm space-y-5">
               <h2 className="text-base font-bold font-headline flex items-center gap-2 border-b border-outline-variant/10 pb-3">
                 <Plus className="w-4 h-4 text-primary" />
-                Generate Diagnostic Invoice
+                Generate Diagnostic Invoice &amp; Settle Fee
               </h2>
 
-              {/* 1. Optional Auto-Import Combobox from Doctor Lab Orders */}
+              {/* 1. Smart Auto-Import from Doctor Lab Orders */}
               <div className="bg-primary/5 p-3.5 rounded-xl border border-primary/20 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-primary flex items-center gap-1.5 uppercase tracking-wider">
                     <FlaskConical className="w-3.5 h-3.5" />
-                    Auto-Import From Doctor Lab Order (Optional)
+                    Auto-Import From Doctor Order (Pending Orders Only)
+                  </span>
+                  <span className="text-[10px] text-outline font-semibold">
+                    {newOrdersToBill.length} new request{newOrdersToBill.length !== 1 ? 's' : ''}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2" ref={orderDropdownRef}>
-                  <div className="relative flex-1">
-                    <button
-                      type="button"
-                      onClick={() => setIsOrderDropdownOpen(!isOrderDropdownOpen)}
-                      className="cursor-pointer w-full p-2.5 text-left border border-primary/30 rounded-xl text-xs bg-surface-container-lowest text-on-surface flex items-center justify-between focus:ring-2 focus:ring-primary/40 focus:outline-none"
-                    >
-                      <span className={selectedOrderId ? 'font-semibold' : 'text-outline'}>
-                        {selectedOrderId
-                          ? (() => {
-                              const o = labOrders.find(
-                                (ord) =>
-                                  (ord.orderId || '').toUpperCase() === selectedOrderId.toUpperCase()
-                              );
-                              return o
-                                ? `${o.orderId} - ${o.patientName} (${o.testName})`
-                                : selectedOrderId;
-                            })()
-                          : 'Select Doctor Order (REQ-xxx)...'}
-                      </span>
-                      <ChevronDown className="w-3.5 h-3.5 text-outline shrink-0 ml-1" />
-                    </button>
-
-                    {/* Order Combobox Floating Dropdown */}
-                    {isOrderDropdownOpen && (
-                      <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-surface-container-lowest border border-outline-variant/30 rounded-xl shadow-xl max-h-56 overflow-y-auto p-1 space-y-1">
-                        <div className="sticky top-0 bg-surface-container-lowest p-1.5 border-b border-outline-variant/10 flex items-center gap-2 z-10">
-                          <Search className="w-3.5 h-3.5 text-outline shrink-0" />
-                          <input
-                            type="text"
-                            value={orderSearch}
-                            onChange={(e) => setOrderSearch(e.target.value)}
-                            placeholder="Search REQ ID, Patient or Test..."
-                            className="w-full text-xs bg-transparent focus:outline-none"
-                            autoFocus
-                          />
-                        </div>
-
-                        {filteredOrders.length > 0 ? (
-                          filteredOrders.map((ord) => (
-                            <button
-                              key={ord.orderId || ord._id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedOrderId(ord.orderId);
-                                setIsOrderDropdownOpen(false);
-                                setOrderSearch('');
-                              }}
-                              className="w-full p-2 text-left rounded-lg hover:bg-surface-container/60 transition-colors flex items-center justify-between text-xs cursor-pointer group"
-                            >
-                              <div className="truncate">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="font-mono font-bold text-primary group-hover:underline">
-                                    {ord.orderId}
-                                  </span>
-                                  <span className="font-bold text-on-surface truncate">
-                                    {ord.patientName}
-                                  </span>
-                                </div>
-                                <p className="text-[10px] text-outline truncate mt-0.5">
-                                  {ord.testName} • Dr. {ord.doctorName || 'Staff'}
-                                </p>
-                              </div>
-                              <span
-                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ml-2 ${
-                                  ord.status === 'Completed'
-                                    ? 'bg-emerald-500/10 text-emerald-600'
-                                    : 'bg-amber-500/10 text-amber-600'
-                                }`}
-                              >
-                                {ord.status}
-                              </span>
-                            </button>
-                          ))
-                        ) : (
-                          <div className="py-3 text-center text-xs text-outline">
-                            No orders matching &quot;{orderSearch}&quot;
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
+                <div className="relative" ref={orderDropdownRef}>
                   <button
                     type="button"
-                    onClick={handleImportOrder}
-                    disabled={!selectedOrderId}
-                    className="cursor-pointer px-3.5 py-2.5 bg-primary text-on-primary rounded-xl text-xs font-bold hover:opacity-90 transition-all disabled:opacity-40 shrink-0 h-full shadow-sm"
+                    onClick={() => setIsOrderDropdownOpen(!isOrderDropdownOpen)}
+                    className="cursor-pointer w-full p-2.5 text-left border border-primary/30 rounded-xl text-xs bg-surface-container-lowest text-on-surface flex items-center justify-between focus:ring-2 focus:ring-primary/40 focus:outline-none"
                   >
-                    Import Order
+                    <span className={selectedOrderId ? 'font-semibold' : 'text-outline'}>
+                      {selectedOrderId
+                        ? (() => {
+                            const o = labOrders.find(
+                              (ord) =>
+                                (ord.orderId || '').toUpperCase() === selectedOrderId.toUpperCase()
+                            );
+                            return o
+                              ? `${o.orderId} - ${o.patientName} (${o.testName})`
+                              : selectedOrderId;
+                          })()
+                        : 'Select New Doctor Order (REQ-xxx)...'}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-outline shrink-0 ml-1" />
                   </button>
+
+                  {/* Order Combobox Floating Dropdown */}
+                  {isOrderDropdownOpen && (
+                    <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-surface-container-lowest border border-outline-variant/30 rounded-xl shadow-xl max-h-56 overflow-y-auto p-1 space-y-1">
+                      <div className="sticky top-0 bg-surface-container-lowest p-1.5 border-b border-outline-variant/10 flex items-center gap-2 z-10">
+                        <Search className="w-3.5 h-3.5 text-outline shrink-0" />
+                        <input
+                          type="text"
+                          value={orderSearch}
+                          onChange={(e) => setOrderSearch(e.target.value)}
+                          placeholder="Search pending orders by ID, Patient or Test..."
+                          className="w-full text-xs bg-transparent focus:outline-none"
+                          autoFocus
+                        />
+                      </div>
+
+                      {filteredOrders.length > 0 ? (
+                        filteredOrders.map((ord) => (
+                          <button
+                            key={ord.orderId || ord._id}
+                            type="button"
+                            onClick={() => handleSelectOrder(ord)}
+                            className="w-full p-2 text-left rounded-lg hover:bg-surface-container/60 transition-colors flex items-center justify-between text-xs cursor-pointer group"
+                          >
+                            <div className="truncate">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-bold text-primary group-hover:underline">
+                                  {ord.orderId}
+                                </span>
+                                <span className="font-bold text-on-surface truncate">
+                                  {ord.patientName}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-outline truncate mt-0.5">
+                                {ord.testName} • Dr. {ord.doctorName || 'Staff'}
+                              </p>
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ml-2 ${
+                                ord.status === 'Completed'
+                                  ? 'bg-emerald-500/10 text-emerald-600'
+                                  : ord.status === 'In Progress'
+                                  ? 'bg-blue-500/10 text-blue-600'
+                                  : 'bg-amber-500/10 text-amber-600'
+                              }`}
+                            >
+                              {ord.status}
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="py-3 text-center text-xs text-outline">
+                          No pending orders matching &quot;{orderSearch}&quot;
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
+
+                {/* Warning / Redirect banner if In Progress or Completed */}
+                {orderImportWarning && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                      orderImportWarning.type === 'in-progress'
+                        ? 'bg-blue-500/10 border-blue-500/30 text-blue-800 dark:text-blue-200'
+                        : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">{orderImportWarning.message}</p>
+                      </div>
+                    </div>
+                    {orderImportWarning.type === 'in-progress' && (
+                      <Link
+                        href="/dashboard/lab-technician/test-requests"
+                        className="cursor-pointer px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold text-[11px] shrink-0 hover:bg-blue-700 flex items-center gap-1"
+                      >
+                        <span>Test Requests</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </Link>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* 2. Patient Selection Section */}
@@ -875,7 +1286,7 @@ export default function LabBillingPage() {
                 )}
               </div>
 
-              {/* 4. Financial Calculations & Settlement */}
+              {/* 4. Financial Calculations & Settlement (With Advance Payment) */}
               <div className="bg-surface-container/30 p-4 rounded-xl border border-outline-variant/10 space-y-3">
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-outline">Subtotal Amount:</span>
@@ -899,18 +1310,56 @@ export default function LabBillingPage() {
                   </div>
                 </div>
 
-                <div className="border-t border-outline-variant/10 pt-2 flex justify-between items-center">
-                  <div>
-                    <span className="text-sm font-black font-headline">Net Total Due:</span>
-                    <span className="block text-[10px] text-outline font-semibold">Pakistani Rupees</span>
+                <div className="flex justify-between items-center text-xs border-t border-outline-variant/10 pt-2">
+                  <span className="font-bold text-on-surface">Net Total Payable:</span>
+                  <span className="font-bold text-base text-primary">Rs. {netPayablePKR.toLocaleString()}</span>
+                </div>
+
+                {/* ADVANCE PAYMENT FIELD (User Request #1) */}
+                <div className="p-3 bg-primary/5 rounded-xl border border-primary/20 space-y-2">
+                  <div className="flex justify-between items-center">
+                    <label htmlFor="lab-advance-input" className="text-xs font-bold text-primary flex items-center gap-1">
+                      <Coins className="w-3.5 h-3.5" />
+                      Advance Payment Collected (PKR):
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <span className="text-xs font-bold text-primary">Rs.</span>
+                      <input
+                        id="lab-advance-input"
+                        type="number"
+                        min="0"
+                        max={netPayablePKR}
+                        value={advancePayment}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setAdvancePayment(val);
+                          const num = parseFloat(val) || 0;
+                          if (num > 0 && num < netPayablePKR) {
+                            setPaymentStatus('Partially Paid');
+                          } else if (num >= netPayablePKR && netPayablePKR > 0) {
+                            setPaymentStatus('Paid');
+                          }
+                        }}
+                        placeholder="0"
+                        className="w-28 p-1.5 text-right text-xs font-bold bg-surface-container-lowest border border-primary/40 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      />
+                    </div>
                   </div>
-                  <span className="text-xl font-black text-emerald-600 dark:text-emerald-400 font-headline">
-                    Rs. {totalPKR.toLocaleString()}
-                  </span>
+
+                  <div className="flex justify-between items-center text-xs pt-1 border-t border-primary/10">
+                    <span className="text-outline">Remaining Balance Due:</span>
+                    <span
+                      className={`font-black ${
+                        balanceDuePKR > 0 ? 'text-amber-600 dark:text-amber-400 font-headline' : 'text-emerald-600'
+                      }`}
+                    >
+                      Rs. {balanceDuePKR.toLocaleString()}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Settlement Attributes */}
-                <div className="grid grid-cols-2 gap-3 pt-2">
+                <div className="grid grid-cols-2 gap-3 pt-1">
                   <div>
                     <label className="block text-[10px] font-bold text-outline uppercase mb-1">
                       Payment Method
@@ -922,6 +1371,9 @@ export default function LabBillingPage() {
                     >
                       <option value="Cash">Cash at Counter</option>
                       <option value="Card">Debit / Credit Card</option>
+                      <option value="JazzCash">JazzCash</option>
+                      <option value="EasyPaisa">EasyPaisa</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
                       <option value="Insurance">Health Insurance TPA</option>
                       <option value="Pending">Pending Collection</option>
                     </select>
@@ -936,7 +1388,8 @@ export default function LabBillingPage() {
                       onChange={(e) => setPaymentStatus(e.target.value)}
                       className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:outline-none"
                     >
-                      <option value="Paid">Paid / Settled</option>
+                      <option value="Paid">Paid / Full Settlement</option>
+                      <option value="Partially Paid">Partially Paid (Advance)</option>
                       <option value="Unpaid">Unpaid / On Account</option>
                       <option value="Waived">Waived / Exempt</option>
                     </select>
@@ -967,12 +1420,12 @@ export default function LabBillingPage() {
                 {isSubmitting ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    Compiling Invoice in PKR...
+                    Compiling Diagnostic Invoice in PKR...
                   </>
                 ) : (
                   <>
                     <Receipt className="w-4 h-4" />
-                    Finalize &amp; Issue Lab Bill (Rs. {totalPKR.toLocaleString()})
+                    Finalize &amp; Issue Lab Bill (Total: Rs. {netPayablePKR.toLocaleString()})
                   </>
                 )}
               </button>
@@ -984,7 +1437,7 @@ export default function LabBillingPage() {
                 <div>
                   <h2 className="text-base font-bold font-headline flex items-center gap-2">
                     <FlaskConical className="w-4 h-4 text-primary" />
-                    Standard Diagnostic Catalog
+                    Diagnostic Test Catalog ({catalog.length})
                   </h2>
                   <p className="text-xs text-outline">Select one or multiple tests to append to current invoice.</p>
                 </div>
@@ -1011,7 +1464,7 @@ export default function LabBillingPage() {
 
                   return (
                     <div
-                      key={test.testCode}
+                      key={test.testCode || test._id}
                       onClick={() => handleToggleTest(test)}
                       className={`cursor-pointer p-3 rounded-xl border transition-all flex items-center justify-between ${
                         isChecked
@@ -1038,9 +1491,9 @@ export default function LabBillingPage() {
 
                       <div className="text-right">
                         <span className="text-xs font-black text-on-surface block">
-                          Rs. {test.price.toLocaleString()}
+                          Rs. {Number(test.price).toLocaleString()}
                         </span>
-                        <span className="text-[9px] text-outline uppercase font-semibold">Standard Fee</span>
+                        <span className="text-[9px] text-outline uppercase font-semibold">Standard Tariff</span>
                       </div>
                     </div>
                   );
@@ -1064,7 +1517,7 @@ export default function LabBillingPage() {
                   Diagnostic Billing Ledger &amp; Invoices
                 </h2>
                 <p className="text-xs text-outline">
-                  Real-time MongoDB invoice records, payment reconciliation, and receipt generation.
+                  Real-time MongoDB invoice records, advance payment tracking, and receipt generation.
                 </p>
               </div>
 
@@ -1082,7 +1535,7 @@ export default function LabBillingPage() {
                 </div>
 
                 <div className="flex items-center bg-surface-container/40 p-1 rounded-xl border border-outline-variant/20">
-                  {['all', 'Paid', 'Unpaid'].map((st) => (
+                  {['all', 'Paid', 'Partially Paid', 'Unpaid'].map((st) => (
                     <button
                       key={st}
                       type="button"
@@ -1110,8 +1563,9 @@ export default function LabBillingPage() {
                     <th className="p-3">Patient</th>
                     <th className="p-3">Order Ref</th>
                     <th className="p-3">Tests Billed</th>
-                    <th className="p-3 text-right">Subtotal</th>
-                    <th className="p-3 text-right">Net Total (PKR)</th>
+                    <th className="p-3 text-right">Net Total</th>
+                    <th className="p-3 text-right">Advance Paid</th>
+                    <th className="p-3 text-right">Balance Due</th>
                     <th className="p-3">Method</th>
                     <th className="p-3 text-center">Status</th>
                     <th className="p-3 text-right">Actions</th>
@@ -1143,11 +1597,14 @@ export default function LabBillingPage() {
                           {inv.tests?.map((t) => t.testName).join(', ')}
                         </span>
                       </td>
-                      <td className="p-3 text-right text-outline">
-                        Rs. {(inv.subtotal || 0).toLocaleString()}
-                      </td>
-                      <td className="p-3 text-right font-black text-emerald-600 dark:text-emerald-400">
+                      <td className="p-3 text-right font-black text-on-surface">
                         Rs. {(inv.totalAmount || 0).toLocaleString()}
+                      </td>
+                      <td className="p-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
+                        Rs. {(inv.advancePaid || inv.paidAmount || 0).toLocaleString()}
+                      </td>
+                      <td className="p-3 text-right font-black text-amber-600 dark:text-amber-400">
+                        Rs. {(inv.balanceDue || 0).toLocaleString()}
                       </td>
                       <td className="p-3 font-medium text-outline">{inv.paymentMethod}</td>
                       <td className="p-3 text-center">
@@ -1155,7 +1612,9 @@ export default function LabBillingPage() {
                           className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
                             inv.paymentStatus === 'Paid'
                               ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                              : inv.paymentStatus === 'Partially Paid'
+                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                              : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {inv.paymentStatus}
@@ -1163,6 +1622,17 @@ export default function LabBillingPage() {
                       </td>
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {inv.balanceDue > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleCollectBalance(inv)}
+                              title="Collect remaining balance"
+                              className="cursor-pointer px-2 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-[10px] font-bold transition-colors"
+                            >
+                              Settle
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => setViewingInvoice(inv)}
@@ -1196,7 +1666,7 @@ export default function LabBillingPage() {
 
                   {filteredInvoices.length === 0 && (
                     <tr>
-                      <td colSpan="10" className="p-8 text-center text-outline text-xs">
+                      <td colSpan="11" className="p-8 text-center text-outline text-xs">
                         {isLoading ? 'Loading invoices from MongoDB...' : 'No invoices found matching criteria.'}
                       </td>
                     </tr>
@@ -1297,10 +1767,20 @@ export default function LabBillingPage() {
                     </div>
                   )}
                   <div className="border-t border-outline-variant/15 pt-1.5 flex justify-between items-center font-bold text-sm">
-                    <span className="font-headline">Net Paid / Due:</span>
-                    <span className="text-emerald-600 dark:text-emerald-400 font-headline font-black">
+                    <span className="font-headline">Net Total:</span>
+                    <span className="text-on-surface font-headline font-black">
                       Rs. {(viewingInvoice.totalAmount || 0).toLocaleString()}
                     </span>
+                  </div>
+                  <div className="flex justify-between text-emerald-600 dark:text-emerald-400 text-[11px]">
+                    <span>Advance / Amount Paid:</span>
+                    <span className="font-bold">
+                      Rs. {(viewingInvoice.advancePaid || viewingInvoice.paidAmount || 0).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-amber-600 dark:text-amber-400 text-[11px] font-bold">
+                    <span>Balance Due:</span>
+                    <span>Rs. {(viewingInvoice.balanceDue || 0).toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between items-center pt-1 text-[10px] text-outline">
                     <span>Payment Method: {viewingInvoice.paymentMethod}</span>
@@ -1308,7 +1788,9 @@ export default function LabBillingPage() {
                       className={`font-bold px-2 py-0.5 rounded-full ${
                         viewingInvoice.paymentStatus === 'Paid'
                           ? 'bg-emerald-500/10 text-emerald-600'
-                          : 'bg-amber-500/10 text-amber-600'
+                          : viewingInvoice.paymentStatus === 'Partially Paid'
+                          ? 'bg-amber-500/15 text-amber-600'
+                          : 'bg-rose-500/10 text-rose-600'
                       }`}
                     >
                       {viewingInvoice.paymentStatus}
@@ -1325,8 +1807,11 @@ export default function LabBillingPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      // Non-blocking mock trigger deferred for unified print rollout
-                      alert(`Printing receipt for ${viewingInvoice.invoiceId}... (Print functionality will be rolled out globally across all modules in one go)`);
+                      if (viewingInvoice.patientId && viewingInvoice.patientId !== 'WALK-IN') {
+                        setDossierPatientId(viewingInvoice.patientId);
+                      } else {
+                        window.print();
+                      }
                     }}
                     className="cursor-pointer px-4 py-2 border border-outline-variant/30 rounded-xl font-bold hover:bg-surface-container flex items-center gap-1.5"
                   >
@@ -1347,8 +1832,35 @@ export default function LabBillingPage() {
           </div>
         )}
 
+        {/* Unified Patient Dossier Print Modal */}
+        {dossierPatientId && (
+          <PatientDossierPrintModal
+            patientId={dossierPatientId}
+            isOpen={Boolean(dossierPatientId)}
+            initialPreset="lab_report"
+            onClose={() => setDossierPatientId(null)}
+          />
+        )}
+
         <Footer />
       </main>
     </div>
+  );
+}
+
+export default function LabBillingPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-screen bg-background">
+          <div className="flex items-center gap-2 text-sm text-outline">
+            <RefreshCw className="w-4 h-4 animate-spin text-primary" />
+            <span>Loading Diagnostic Cashier POS...</span>
+          </div>
+        </div>
+      }
+    >
+      <LabBillingInner />
+    </Suspense>
   );
 }

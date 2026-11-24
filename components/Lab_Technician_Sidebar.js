@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { MdOutlineDashboard } from "react-icons/md";
-import { FlaskConical, FileText, Receipt, X } from 'lucide-react';
+import { FlaskConical, FileText, Receipt, Layers, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from "next/navigation";
 import { useSession, signOut } from 'next-auth/react';
@@ -33,6 +33,7 @@ function LabTechnicianSidebar({ isOpen, onClose }) {
         { icon: <FlaskConical size={22} />, label: 'Test Requests', link: "/dashboard/lab-technician/test-requests" },
         { icon: <FileText size={22} />, label: 'Completed Reports', link: "/dashboard/lab-technician/reports" },
         ...(billingEnabled ? [{ icon: <Receipt size={22} />, label: 'Lab Billing', link: "/dashboard/lab-technician/billing" }] : []),
+        { icon: <Layers size={22} />, label: 'Test Catalog & Tariff', link: "/dashboard/lab-technician/catalog" },
     ];
 
     const isLinkActive = (link) => {

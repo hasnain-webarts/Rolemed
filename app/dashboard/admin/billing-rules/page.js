@@ -19,6 +19,7 @@ import {
   Split,
   Layers,
   HelpCircle,
+  FlaskConical,
 } from "lucide-react";
 
 export default function AdminBillingRulesPage() {
@@ -50,6 +51,7 @@ export default function AdminBillingRulesPage() {
     dailyBedRateICU: 8000,
     dailyBedRateEmergency: 2000,
     standardConsultationFee: 1000,
+    showTestPricesToDoctors: true,
   });
 
   const showNotice = (type, message) => {
@@ -785,6 +787,44 @@ export default function AdminBillingRulesPage() {
                 </div>
                 <span className="text-[11px] text-slate-400">General OPD appointment fee</span>
               </div>
+            </div>
+          </div>
+
+          {/* Section 5: Clinical Diagnostic Pricing Visibility Policy */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                <FlaskConical className="w-5 h-5 text-purple-600" />
+                <span>Diagnostic Test Pricing &amp; Clinical Visibility Policy</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Control whether consulting doctors can view diagnostic laboratory fees and test tariffs in their clinical consultation order portal.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 flex items-center justify-between gap-4">
+              <div className="space-y-0.5">
+                <span className="font-bold text-sm text-slate-800 block">
+                  Display Diagnostic Test Prices in Doctor Dashboard
+                </span>
+                <span className="text-xs text-slate-500 block">
+                  When enabled, doctors see test rates (e.g. &quot;CBC • Rs. 950&quot;) while ordering investigations. When disabled, only clinical procedure names are displayed.
+                </span>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={pricingRules.showTestPricesToDoctors !== false}
+                  onChange={(e) =>
+                    setPricingRules({
+                      ...pricingRules,
+                      showTestPricesToDoctors: e.target.checked,
+                    })
+                  }
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+              </label>
             </div>
           </div>
         </main>

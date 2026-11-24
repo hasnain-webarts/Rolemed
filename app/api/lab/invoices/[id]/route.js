@@ -77,9 +77,29 @@ export async function PATCH(req, { params }) {
       );
     }
 
-    if (body.paymentStatus !== undefined) {
+    if (body.collectBalance === true || body.paymentStatus === 'Paid') {
+      existingInvoice.paidAmount = existingInvoice.totalAmount;
+      existingInvoice.balanceDue = 0;
+      existingInvoice.paymentStatus = 'Paid';
+    } else if (body.additionalPayment !== undefined && Number(body.additionalPayment) > 0) {
+      const addAmt = Number(body.additionalPayment);
+      const currentPaid = Number(existingInvoice.paidAmount || existingInvoice.advancePaid || 0);
+      const newPaid = Math.min(existingInvoice.totalAmount, currentPaid + addAmt);
+      existingInvoice.paidAmount = newPaid;
+      existingInvoice.balanceDue = Math.max(0, existingInvoice.totalAmount - newPaid);
+      if (existingInvoice.balanceDue <= 0) {
+        existingInvoice.paymentStatus = 'Paid';
+      } else {
+        existingInvoice.paymentStatus = 'Partially Paid';
+      }
+    } else if (body.paymentStatus !== undefined) {
       existingInvoice.paymentStatus = body.paymentStatus;
+      if (body.paymentStatus === 'Paid') {
+        existingInvoice.paidAmount = existingInvoice.totalAmount;
+        existingInvoice.balanceDue = 0;
+      }
     }
+
     if (body.paymentMethod !== undefined) {
       existingInvoice.paymentMethod = body.paymentMethod;
     }
@@ -88,6 +108,17 @@ export async function PATCH(req, { params }) {
     }
 
     await existingInvoice.save();
+
+    // Synchronize linked LabOrder billing status
+    if (existingInvoice.orderId) {
+      await LabOrder.findOneAndUpdate(
+        { orderId: existingInvoice.orderId },
+        {
+          billingStatus: existingInvoice.paymentStatus === 'Paid' ? 'Paid' : (existingInvoice.paidAmount > 0 ? 'Advance Paid' : 'Unbilled'),
+          invoiceId: existingInvoice.invoiceId,
+        }
+      ).catch(() => {});
+    }
 
     // If invoice is settled as Paid, check if associated LabOrder is Completed and release report
     if (existingInvoice.paymentStatus === 'Paid' && existingInvoice.orderId) {

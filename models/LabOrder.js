@@ -108,6 +108,18 @@ const LabOrderSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    billingStatus: {
+      type: String,
+      enum: ['Unbilled', 'Advance Paid', 'Paid', 'Waived'],
+      default: 'Unbilled',
+      index: true,
+    },
+    invoiceId: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
   },
   {
     timestamps: true,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import {
   Search,
   FileText,
@@ -15,6 +16,7 @@ import {
   FlaskConical,
   ShieldCheck,
   Filter,
+  Receipt,
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
@@ -270,6 +272,18 @@ export default function DiagnosticsReports() {
                     </span>
 
                     <div className="flex items-center gap-1.5">
+                      <Link
+                        href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(rep.orderId || rep._id)}&patientId=${encodeURIComponent(rep.patientId || '')}`}
+                        className={`cursor-pointer px-2.5 py-1.5 rounded-xl border font-bold text-xs transition-all flex items-center gap-1 ${
+                          rep.billingStatus === 'Paid'
+                            ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            : 'border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container'
+                        }`}
+                        title="Invoice & Settlement Desk"
+                      >
+                        <Receipt className="w-3.5 h-3.5 text-primary" />
+                        <span>{rep.billingStatus === 'Paid' ? 'Paid' : 'Bill'}</span>
+                      </Link>
                       <button
                         type="button"
                         onClick={() => setDossierPatientId(rep.patientId)}

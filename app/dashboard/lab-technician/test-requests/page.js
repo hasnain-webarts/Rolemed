@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useSession } from 'next-auth/react';
+import Link from 'next/link';
 import {
   Search,
   FlaskConical,
@@ -17,6 +18,8 @@ import {
   Filter,
   Eye,
   AlertTriangle,
+  Receipt,
+  CreditCard,
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
@@ -303,6 +306,7 @@ export default function TestRequests() {
       if (activeTab === 'Pending') matchesTab = req.status === 'Pending';
       else if (activeTab === 'In Progress') matchesTab = req.status === 'In Progress';
       else if (activeTab === 'Completed') matchesTab = req.status === 'Completed';
+      else if (activeTab === 'Critical') matchesTab = Boolean(req.criticalAlert || req.priority === 'Emergency');
       else if (activeTab === 'Rejected') matchesTab = req.status === 'Specimen Rejected' || req.status === 'Recollection Requested';
       else if ((req.status || '').toLowerCase() === activeTab.toLowerCase()) matchesTab = true;
 
@@ -414,6 +418,22 @@ export default function TestRequests() {
             <div className="flex items-center gap-1.5 p-1 bg-surface-container/40 rounded-2xl border border-outline-variant/20 overflow-x-auto">
               <button
                 type="button"
+                onClick={() => setActiveTab('all')}
+                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
+                  activeTab === 'all'
+                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
+                    : 'text-outline hover:text-on-surface'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5 text-outline" />
+                All Requests
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-surface-container text-outline font-black">
+                  {orders.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab('Pending')}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
                   activeTab === 'Pending'
@@ -462,6 +482,22 @@ export default function TestRequests() {
 
               <button
                 type="button"
+                onClick={() => setActiveTab('Critical')}
+                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
+                  activeTab === 'Critical'
+                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
+                    : 'text-outline hover:text-on-surface'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
+                Critical / Stat Alert
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500/15 text-rose-600 dark:text-rose-400 font-black">
+                  {orders.filter((o) => o.criticalAlert || o.priority === 'Emergency').length}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab('Rejected')}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
                   activeTab === 'Rejected'
@@ -470,25 +506,9 @@ export default function TestRequests() {
                 }`}
               >
                 <X className="w-3.5 h-3.5 text-rose-500" />
-                Specimen Issues
+                Specimen Rejected
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500/15 text-rose-600 dark:text-rose-400 font-black">
-                  {stats.rejected !== undefined ? stats.rejected : orders.filter((o) => o.status === 'Specimen Rejected' || o.status === 'Recollection Requested').length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('all')}
-                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-                  activeTab === 'all'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
-                    : 'text-outline hover:text-on-surface'
-                }`}
-              >
-                <Filter className="w-3.5 h-3.5 text-outline" />
-                All Requests
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-surface-container text-outline font-black">
-                  {orders.length}
+                  {orders.filter((o) => o.status === 'Specimen Rejected' || o.status === 'Recollection Requested').length}
                 </span>
               </button>
             </div>
@@ -660,14 +680,29 @@ export default function TestRequests() {
                           )}
 
                           {req.status === 'Completed' && (
-                            <button
-                              type="button"
-                              onClick={() => setViewingReq(req)}
-                              className="cursor-pointer px-2.5 py-1.5 rounded-xl border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container text-[11px] font-semibold flex items-center gap-1"
-                            >
-                              <Eye className="w-3 h-3" />
-                              View Findings
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setViewingReq(req)}
+                                className="cursor-pointer px-2.5 py-1.5 rounded-xl border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container text-[11px] font-semibold flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" />
+                                View Findings
+                              </button>
+                              <Link
+                                href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(req.orderId || req._id)}&patientId=${encodeURIComponent(req.patientId || '')}`}
+                                className={`cursor-pointer px-2.5 py-1.5 rounded-xl font-bold text-[11px] transition-all flex items-center gap-1 shadow-xs ${
+                                  req.billingStatus === 'Paid'
+                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
+                                    : req.billingStatus === 'Advance Paid'
+                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25'
+                                    : 'bg-primary text-on-primary hover:opacity-90'
+                                }`}
+                              >
+                                <Receipt className="w-3 h-3" />
+                                {req.billingStatus === 'Paid' ? 'Paid / Receipt' : req.billingStatus === 'Advance Paid' ? 'Settle Balance' : 'Settle / Bill Test'}
+                              </Link>
+                            </div>
                           )}
                         </div>
                       </td>
