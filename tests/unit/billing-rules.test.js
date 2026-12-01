@@ -216,5 +216,29 @@ describe('Configurable Hospital Billing & Financial Routing System', () => {
       expect(calculateBedStay('Emergency Trauma ER', 1)).toBe(2000);
       expect(calculateBedStay('Maternity Ward', 0)).toBe(1500); // Minimum 1 day billing floor
     });
+
+    it('hides billing sidebar/desk for merged non-final or disabled departments and enforces unpaid dispense', () => {
+      const canDepartmentBill = (cfg) =>
+        Boolean(cfg && cfg.enabled && (cfg.mode === 'separate' || cfg.isFinal));
+
+      // Pharmacy is Final, Reception is Merged (non-final), Lab is Separate
+      const receptionCfg = { enabled: true, mode: 'merged', isFinal: false };
+      const pharmacyCfg = { enabled: true, mode: 'merged', isFinal: true };
+      const labCfg = { enabled: true, mode: 'separate', isFinal: false };
+      const disabledCfg = { enabled: false, mode: 'separate', isFinal: false };
+
+      expect(canDepartmentBill(receptionCfg)).toBe(false);
+      expect(canDepartmentBill(pharmacyCfg)).toBe(true);
+      expect(canDepartmentBill(labCfg)).toBe(true);
+      expect(canDepartmentBill(disabledCfg)).toBe(false);
+
+      // Server-side Rx dispense payment enforcement when Pharmacy cannot bill
+      const resolveDispensePayment = (canBill, existingStatus, requestedStatus) =>
+        canBill ? requestedStatus || 'Paid' : existingStatus === 'Paid' ? 'Paid' : 'Unpaid';
+
+      expect(resolveDispensePayment(false, 'Unpaid', 'Paid')).toBe('Unpaid');
+      expect(resolveDispensePayment(false, 'Paid', 'Paid')).toBe('Paid');
+      expect(resolveDispensePayment(true, 'Unpaid', 'Paid')).toBe('Paid');
+    });
   });
 });

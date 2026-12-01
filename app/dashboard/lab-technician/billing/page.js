@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
-import BillingDesk from '@/components/BillingDesk';
+import DepartmentBillingGate from '@/components/DepartmentBillingGate';
 import PatientDossierPrintModal from '@/components/PatientDossierPrintModal';
 
 // Fallback Standard Diagnostic Catalog in PKR
@@ -55,9 +55,6 @@ function LabBillingInner() {
   const searchParams = useSearchParams();
   const queryOrderId = searchParams.get('orderId');
   const queryPatientId = searchParams.get('patientId');
-
-  // Default to specialized Diagnostic Catalog POS
-  const [billingView, setBillingView] = useState('catalog'); // 'catalog' | 'hospital'
 
   // Data states
   const [catalog, setCatalog] = useState(FALLBACK_LAB_CATALOG);
@@ -639,66 +636,33 @@ function LabBillingInner() {
     });
   }, [invoices, statusFilter, ledgerSearch]);
 
-  // View Switcher (Hospital Cashier Desk view)
-  if (billingView === 'hospital') {
-    return (
-      <div className="flex flex-col h-screen overflow-hidden">
-        <div className="bg-white border-b border-slate-200 px-6 py-2.5 flex items-center justify-between shrink-0 z-40">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setBillingView('catalog')}
-              className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary text-white shadow-xs flex items-center gap-1.5"
-            >
-              <FlaskConical className="w-3.5 h-3.5" />
-              <span>Diagnostic Catalog POS</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setBillingView('hospital')}
-              className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1.5 transition"
-            >
-              <CreditCard className="w-3.5 h-3.5" />
-              <span>Hospital Cashier Desk Active</span>
-            </button>
-          </div>
-          <span className="text-[11px] font-semibold text-slate-400">
-            Laboratory Department Billing Counter
-          </span>
-        </div>
-        <div className="flex-1 min-h-0">
-          <BillingDesk
-            department="Laboratory"
-            SidebarComponent={Sidebar}
-            portalTitle="Diagnostic Laboratory Cashier & Settlement Desk"
-          />
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex bg-background min-h-screen text-on-surface">
       <Sidebar />
 
       <main className="flex-1 flex flex-col min-w-0">
         <div className="p-6 md:p-8 space-y-6 flex-1">
-          {/* Top Switcher Bar */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary text-white shadow-xs flex items-center gap-1.5">
-                <FlaskConical className="w-3.5 h-3.5" />
-                <span>Diagnostic Catalog POS Active</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setBillingView('hospital')}
-                className="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1.5 border border-slate-200 transition"
-                title="Switch to consolidated hospital cashier desk"
-              >
-                <CreditCard className="w-3.5 h-3.5" />
-                <span>Switch to Hospital Cashier Desk</span>
-              </button>
+          {/* Header */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-outline-variant/10">
+            <div>
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
+                  <Receipt className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h1 className="text-2xl font-bold font-headline tracking-tight">
+                      Diagnostic Invoicing &amp; Cashier POS
+                    </h1>
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
+                      Autonomous Counter (Separate)
+                    </span>
+                  </div>
+                  <p className="text-sm text-outline">
+                    Generate diagnostic patient bills in PKR, collect advance payments, auto-import doctor lab orders, and manage settlements.
+                  </p>
+                </div>
+              </div>
             </div>
 
             <div className="flex items-center gap-3">
@@ -711,25 +675,6 @@ function LabBillingInner() {
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
                 Refresh Data
               </button>
-            </div>
-          </div>
-
-          {/* Header */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-outline-variant/10">
-            <div>
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
-                  <Receipt className="w-6 h-6" />
-                </div>
-                <div>
-                  <h1 className="text-2xl font-bold font-headline tracking-tight">
-                    Diagnostic Invoicing &amp; Cashier POS
-                  </h1>
-                  <p className="text-sm text-outline">
-                    Generate diagnostic patient bills in PKR, collect advance payments, auto-import doctor lab orders, and manage settlements.
-                  </p>
-                </div>
-              </div>
             </div>
           </div>
 
@@ -1860,7 +1805,15 @@ export default function LabBillingPage() {
         </div>
       }
     >
-      <LabBillingInner />
+      <DepartmentBillingGate
+        department="Laboratory"
+        SidebarComponent={Sidebar}
+        portalTitle="Diagnostic Laboratory Final Consolidated Cashier Desk"
+        fallbackHref="/dashboard/lab-technician/test-requests"
+        fallbackLabel="Go to Test Requests"
+      >
+        <LabBillingInner />
+      </DepartmentBillingGate>
     </Suspense>
   );
 }

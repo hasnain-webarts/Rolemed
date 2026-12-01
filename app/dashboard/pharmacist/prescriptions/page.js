@@ -43,9 +43,11 @@ export default function PharmacyPrescriptions() {
   const [extraDrugQty, setExtraDrugQty] = useState('10');
   const [extraInstruction, setExtraInstruction] = useState('After meals');
 
-  // Live Inventory and Prescriptions
+  // Live Inventory, Prescriptions & Billing Rules
   const [inventory, setInventory] = useState([]);
   const [prescriptions, setPrescriptions] = useState([]);
+  const [pharmacyCanBill, setPharmacyCanBill] = useState(false);
+  const [finalDepartmentName, setFinalDepartmentName] = useState('Reception');
 
   useEffect(() => {
     let ignore = false;
@@ -55,13 +57,17 @@ export default function PharmacyPrescriptions() {
         setLoading(true);
         setErrorMsg('');
 
-        const [rxRes, medRes] = await Promise.all([
+        const [rxRes, medRes, rulesRes] = await Promise.all([
           fetch('/api/prescriptions', { cache: 'no-store' }),
           fetch('/api/medicines?limit=500', { cache: 'no-store' }),
+          fetch('/api/admin/billing-rules', { cache: 'no-store' }),
         ]);
 
-        const rxData = await rxRes.json();
-        const medData = await medRes.json();
+        const [rxData, medData, rulesData] = await Promise.all([
+          rxRes.json(),
+          medRes.json(),
+          rulesRes.json().catch(() => ({ success: false })),
+        ]);
 
         if (!ignore) {
           if (rxData.success) {
@@ -69,6 +75,25 @@ export default function PharmacyPrescriptions() {
           }
           if (medData.success) {
             setInventory(medData.medicines || []);
+          }
+          if (rulesData.success && rulesData.settings) {
+            const dbc = rulesData.settings.departmentBillingConfig;
+            const pharmCfg = dbc?.pharmacy;
+            const canBill = pharmCfg
+              ? Boolean(pharmCfg.enabled && (pharmCfg.mode === 'separate' || pharmCfg.isFinal))
+              : Boolean(rulesData.settings.enabledBillingDepartments?.pharmacy);
+
+            let finalDept = 'Reception';
+            if (dbc?.pharmacy?.enabled && dbc?.pharmacy?.mode === 'merged' && dbc?.pharmacy?.isFinal) {
+              finalDept = 'Pharmacy';
+            } else if (dbc?.laboratory?.enabled && dbc?.laboratory?.mode === 'merged' && dbc?.laboratory?.isFinal) {
+              finalDept = 'Laboratory';
+            } else if (dbc?.reception?.enabled && dbc?.reception?.mode === 'merged' && dbc?.reception?.isFinal) {
+              finalDept = 'Reception';
+            }
+
+            setPharmacyCanBill(canBill);
+            setFinalDepartmentName(finalDept);
           }
         }
       } catch (err) {
@@ -265,6 +290,17 @@ export default function PharmacyPrescriptions() {
 
     try {
       const rxId = selectedRx.prescriptionId || selectedRx._id;
+      const effectivePaymentStatus = pharmacyCanBill
+        ? paymentStatus
+        : selectedRx.paymentStatus === 'Paid'
+        ? 'Paid'
+        : 'Unpaid';
+      const effectivePaymentMethod = pharmacyCanBill
+        ? paymentMethod
+        : selectedRx.paymentStatus === 'Paid'
+        ? selectedRx.paymentMethod || 'Cash'
+        : 'Pending';
+
       const res = await fetch(`/api/prescriptions/${rxId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -272,8 +308,8 @@ export default function PharmacyPrescriptions() {
           status: 'Dispensed',
           drugs: modalDrugs,
           totalAmount: Math.round(calculatedGrandTotal * 100) / 100,
-          paymentStatus,
-          paymentMethod,
+          paymentStatus: effectivePaymentStatus,
+          paymentMethod: effectivePaymentMethod,
           dispensedBy: session?.user?.name || 'Clinical Pharmacist',
         }),
       });
@@ -283,7 +319,11 @@ export default function PharmacyPrescriptions() {
         throw new Error(data.error || 'Failed to update dispensation status');
       }
 
-      setSuccessMsg(`Prescription ${rxId} dispensed! Payment of PKR ${calculatedGrandTotal.toFixed(2)} recorded.`);
+      setSuccessMsg(
+        pharmacyCanBill
+          ? `Prescription ${rxId} dispensed! Payment of PKR ${calculatedGrandTotal.toFixed(2)} recorded.`
+          : `Prescription ${rxId} dispensed! Sent to ${finalDepartmentName} Final Counter for settlement.`
+      );
       setSelectedRx(null);
       setRefreshKey((k) => k + 1);
 
@@ -722,33 +762,39 @@ export default function PharmacyPrescriptions() {
                   </span>
                 </div>
 
-                {/* Payment Selection (only when dispensing) */}
+                {/* Payment Selection (only when dispensing AND Pharmacy has an active billing counter) */}
                 {selectedRx.status !== 'Dispensed' ? (
-                  <div className="grid grid-cols-2 gap-sm bg-surface-container/20 p-3 rounded-xl border border-outline-variant/10">
-                    <div>
-                      <label className="block text-outline mb-1 font-semibold text-xs">Payment Method</label>
-                      <select
-                        value={paymentMethod}
-                        onChange={(e) => setPaymentMethod(e.target.value)}
-                        className="w-full p-2 border border-outline-variant/40 rounded-xl bg-white text-xs font-semibold focus:outline-none"
-                      >
-                        <option value="Cash">Cash Counter</option>
-                        <option value="Card">Credit / Debit Card</option>
-                        <option value="Insurance">Hospital Insurance Claim</option>
-                      </select>
+                  pharmacyCanBill ? (
+                    <div className="grid grid-cols-2 gap-sm bg-surface-container/20 p-3 rounded-xl border border-outline-variant/10">
+                      <div>
+                        <label className="block text-outline mb-1 font-semibold text-xs">Payment Method</label>
+                        <select
+                          value={paymentMethod}
+                          onChange={(e) => setPaymentMethod(e.target.value)}
+                          className="w-full p-2 border border-outline-variant/40 rounded-xl bg-white text-xs font-semibold focus:outline-none"
+                        >
+                          <option value="Cash">Cash Counter</option>
+                          <option value="Card">Credit / Debit Card</option>
+                          <option value="Insurance">Hospital Insurance Claim</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-outline mb-1 font-semibold text-xs">Payment Settlement</label>
+                        <select
+                          value={paymentStatus}
+                          onChange={(e) => setPaymentStatus(e.target.value)}
+                          className="w-full p-2 border border-outline-variant/40 rounded-xl bg-white text-xs font-semibold focus:outline-none"
+                        >
+                          <option value="Paid">Mark as Paid</option>
+                          <option value="Unpaid">Invoice to Patient Account</option>
+                        </select>
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-outline mb-1 font-semibold text-xs">Payment Settlement</label>
-                      <select
-                        value={paymentStatus}
-                        onChange={(e) => setPaymentStatus(e.target.value)}
-                        className="w-full p-2 border border-outline-variant/40 rounded-xl bg-white text-xs font-semibold focus:outline-none"
-                      >
-                        <option value="Paid">Mark as Paid</option>
-                        <option value="Unpaid">Invoice to Patient Account</option>
-                      </select>
+                  ) : (
+                    <div className="p-3 bg-primary/5 rounded-xl border border-primary/20 text-xs text-on-surface-variant">
+                      Billing is handled by the <strong className="text-on-surface">{finalDepartmentName}</strong> Final Counter. Dispensing will record this prescription as <strong className="text-on-surface">Unpaid</strong> for consolidated settlement.
                     </div>
-                  </div>
+                  )
                 ) : (
                   <div className="p-3 bg-surface-container/30 rounded-xl border border-outline-variant/10 flex justify-between items-center text-xs">
                     <span className="text-outline">

@@ -14,11 +14,15 @@ function ReceptionistSidebar({ isOpen, onClose }) {
 
     useEffect(() => {
         let isMounted = true;
-        fetch('/api/admin/billing-rules')
+        fetch('/api/admin/billing-rules', { cache: 'no-store' })
             .then((r) => r.json())
             .then((d) => {
-                if (isMounted && d.success && d.settings?.enabledBillingDepartments) {
-                    setBillingEnabled(Boolean(d.settings.enabledBillingDepartments.reception));
+                if (isMounted && d.success && d.settings) {
+                    const cfg = d.settings.departmentBillingConfig?.reception;
+                    const canBill = cfg
+                        ? Boolean(cfg.enabled && (cfg.mode === 'separate' || cfg.isFinal))
+                        : Boolean(d.settings.enabledBillingDepartments?.reception);
+                    setBillingEnabled(canBill);
                 }
             })
             .catch(() => {});

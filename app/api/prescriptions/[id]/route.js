@@ -3,6 +3,7 @@ import connectDB from '@/db/connectDB';
 import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import Prescription from '@/models/Prescription';
 import Medicine from '@/models/Medicine';
+import HospitalSetting from '@/models/HospitalSetting';
 import escapeRegex from '@/lib/escapeRegex';
 
 export const dynamic = 'force-dynamic';
@@ -85,10 +86,22 @@ export async function PATCH(req, { params }) {
     }
 
     if (isNowDispensed) {
+      const settings = await HospitalSetting.getSettings();
+      const pharmCfg = settings?.departmentBillingConfig?.pharmacy;
+      const pharmacyCanBill = pharmCfg
+        ? Boolean(pharmCfg.enabled && (pharmCfg.mode === 'separate' || pharmCfg.isFinal))
+        : Boolean(settings?.enabledBillingDepartments?.pharmacy);
+
       updateData.dispensedAt = new Date();
       updateData.dispensedBy = user?.name || body.dispensedBy || 'Clinical Pharmacist';
-      updateData.paymentStatus = body.paymentStatus || 'Paid';
-      updateData.paymentMethod = body.paymentMethod || 'Cash';
+
+      if (pharmacyCanBill) {
+        updateData.paymentStatus = body.paymentStatus || 'Paid';
+        updateData.paymentMethod = body.paymentMethod || 'Cash';
+      } else {
+        updateData.paymentStatus = existingRx.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid';
+        updateData.paymentMethod = existingRx.paymentStatus === 'Paid' ? (existingRx.paymentMethod || 'Cash') : 'Pending';
+      }
 
       // Deduct inventory stock for all drugs atomically
       const drugsToDispense = body.drugs || existingRx.drugs || [];

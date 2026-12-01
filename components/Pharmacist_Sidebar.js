@@ -14,11 +14,15 @@ function PharmacistSidebar({ isOpen, onClose }) {
 
     useEffect(() => {
         let isMounted = true;
-        fetch('/api/admin/billing-rules')
+        fetch('/api/admin/billing-rules', { cache: 'no-store' })
             .then((r) => r.json())
             .then((d) => {
-                if (isMounted && d.success && d.settings?.enabledBillingDepartments) {
-                    setBillingEnabled(Boolean(d.settings.enabledBillingDepartments.pharmacy));
+                if (isMounted && d.success && d.settings) {
+                    const cfg = d.settings.departmentBillingConfig?.pharmacy;
+                    const canBill = cfg
+                        ? Boolean(cfg.enabled && (cfg.mode === 'separate' || cfg.isFinal))
+                        : Boolean(d.settings.enabledBillingDepartments?.pharmacy);
+                    setBillingEnabled(canBill);
                 }
             })
             .catch(() => {});
