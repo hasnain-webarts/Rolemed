@@ -7,8 +7,10 @@ import Appointment from '@/models/Appointment';
 import Prescription from '@/models/Prescription';
 import LabOrder from '@/models/LabOrder';
 import LabInvoice from '@/models/LabInvoice';
+import DiagnosticTest from '@/models/DiagnosticTest';
 import HospitalInvoice from '@/models/HospitalInvoice';
 import HospitalSetting from '@/models/HospitalSetting';
+import { resolveLabOrderFee } from '@/lib/labCatalogUtils';
 import mongoose from 'mongoose';
 
 export const dynamic = 'force-dynamic';
@@ -75,6 +77,8 @@ export async function GET(req) {
     }).select('orderId').lean();
     const paidLabOrderIds = new Set(paidLabInvoices.map((inv) => inv.orderId).filter(Boolean));
 
+    const catalogTests = await DiagnosticTest.find({}).select('testCode testName price').lean();
+
     // Helper to calculate admission stay charge
     const calculateAdmissionCharge = (adm) => {
       if (!adm) return null;
@@ -111,19 +115,19 @@ export async function GET(req) {
         canBillReception ? Admission.find({ status: 'Admitted' }).lean() : Promise.resolve([]),
         canBillReception
           ? Appointment.find({
-              status: { $in: ['Scheduled', 'Confirmed', 'In Consultation', 'Completed'] },
-            }).lean()
+            status: { $in: ['Scheduled', 'Confirmed', 'In Consultation', 'Completed'] },
+          }).lean()
           : Promise.resolve([]),
         canBillPharmacy
           ? Prescription.find({
-              paymentStatus: 'Unpaid',
-              status: { $ne: 'Cancelled' },
-            }).lean()
+            paymentStatus: 'Unpaid',
+            status: { $ne: 'Cancelled' },
+          }).lean()
           : Promise.resolve([]),
         canBillLaboratory
           ? LabOrder.find({
-              status: { $nin: ['Cancelled', 'Specimen Rejected'] },
-            }).lean()
+            status: { $nin: ['Cancelled', 'Specimen Rejected'] },
+          }).lean()
           : Promise.resolve([]),
       ]);
 
@@ -225,7 +229,7 @@ export async function GET(req) {
           return sum + total;
         }, 0);
 
-        const labTotal = entry.labOrders.length * 800; // Standard nominal lab fee
+        const labTotal = entry.labOrders.reduce((sum, ord) => sum + resolveLabOrderFee(ord, catalogTests), 0);
         const totalUnpaid = bedCharge + consultTotal + rxTotal + labTotal;
 
         if (totalUnpaid > 0) {
@@ -387,7 +391,7 @@ export async function GET(req) {
           priority: order.priority || 'Routine',
           doctorName: order.doctorName || 'Pathologist',
           date: order.date,
-          fee: 800,
+          fee: resolveLabOrderFee(order, catalogTests),
         }));
     }
 

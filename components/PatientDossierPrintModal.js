@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Printer,
   X,
@@ -79,6 +79,8 @@ export default function PatientDossierPrintModal({
   const [patientData, setPatientData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [activePreset, setActivePreset] = useState(defaultSelection ? "custom" : initialPreset || "all");
+  const printableRef = useRef(null);
 
   // Section Checkbox Toggles initialized with preset
   const [sections, setSections] = useState(() => {
@@ -90,10 +92,12 @@ export default function PatientDossierPrintModal({
 
   // Apply Presets on click
   const applyPreset = (presetName) => {
+    setActivePreset(presetName);
     setSections(getPresetSections(presetName));
   };
 
   const toggleSection = (key) => {
+    setActivePreset("custom");
     setSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
@@ -134,7 +138,94 @@ export default function PatientDossierPrintModal({
   if (!isOpen) return null;
 
   const handlePrint = () => {
-    window.print();
+    const printEl = printableRef.current || document.getElementById("printable-dossier");
+    if (!printEl) {
+      window.print();
+      return;
+    }
+
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.setAttribute("aria-hidden", "true");
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc) {
+      document.body.removeChild(iframe);
+      window.print();
+      return;
+    }
+
+    // Collect current stylesheets so Tailwind utility classes render identically
+    const headStyles = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
+      .map((node) => node.outerHTML)
+      .join("\n");
+
+    doc.open();
+    doc.write(`<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Patient Dossier - ${p?.patientId || "Record"}</title>
+    ${headStyles}
+    <style>
+      @page {
+        size: A4;
+        margin: 12mm;
+      }
+      html, body {
+        height: auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      #printable-dossier {
+        max-width: 100% !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+      }
+      .break-inside-avoid {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+    </style>
+  </head>
+  <body>
+    ${printEl.outerHTML}
+  </body>
+</html>`);
+    doc.close();
+
+    const triggerPrint = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => {
+          if (iframe.parentNode) {
+            iframe.parentNode.removeChild(iframe);
+          }
+        }, 1000);
+      }
+    };
+
+    // Wait briefly for external stylesheets in the iframe to finish applying
+    setTimeout(triggerPrint, 300);
   };
 
   const p = patientData || (typeof patientId === "object" ? patientId : null);
@@ -192,108 +283,94 @@ export default function PatientDossierPrintModal({
         </div>
 
         {/* Configuration Bar: Presets & Section Checkboxes (Screen Only) */}
-        <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 shrink-0 space-y-3 print:hidden">
+        <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 shrink-0 space-y-3 print:hidden">
           {/* Quick Presets */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1">
-              <Sparkles className="w-3.5 h-3.5 text-primary" />
-              <span>Presets:</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => applyPreset("all")}
-              className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 transition"
-            >
-              📄 Full Medical Dossier
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("discharge_billing")}
-              className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 transition"
-            >
-              🏥 Discharge & Billing Clearance
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("prescription")}
-              className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 transition"
-            >
-              💊 Rx Prescription Slip
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset("lab_report")}
-              className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 transition"
-            >
-              🔬 Diagnostic Lab Report
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5 text-primary" />
+                <span>Presets:</span>
+              </span>
+              {[
+                { id: "all", label: "Full Medical Dossier", Icon: FileText },
+                { id: "discharge_billing", label: "Discharge & Billing", Icon: Bed },
+                { id: "prescription", label: "Rx Prescription Slip", Icon: Pill },
+                { id: "lab_report", label: "Diagnostic Lab Report", Icon: FlaskConical },
+              ].map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => applyPreset(id)}
+                  className={`cursor-pointer px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition ${
+                    activePreset === id
+                      ? "bg-primary text-white border-primary shadow-xs"
+                      : "bg-white hover:bg-slate-100 border-slate-200 text-slate-700"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => applyPreset("all")}
+                className="cursor-pointer text-primary hover:underline"
+              >
+                Select All
+              </button>
+              <span className="text-slate-300">|</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePreset("custom");
+                  setSections({
+                    header: false,
+                    profile: false,
+                    admission: false,
+                    consultations: false,
+                    prescriptions: false,
+                    labReports: false,
+                    billing: false,
+                  });
+                }}
+                className="cursor-pointer text-slate-500 hover:text-rose-600 hover:underline"
+              >
+                Clear All
+              </button>
+            </div>
           </div>
 
           {/* Section Checkboxes */}
-          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-slate-700 pt-1">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={sections.header}
-                onChange={() => toggleSection("header")}
-                className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary"
-              />
-              <span>Hospital Letterhead</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={sections.profile}
-                onChange={() => toggleSection("profile")}
-                className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary"
-              />
-              <span>Patient Profile</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={sections.admission}
-                onChange={() => toggleSection("admission")}
-                className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary"
-              />
-              <span>Inpatient Stay / Bed</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={sections.consultations}
-                onChange={() => toggleSection("consultations")}
-                className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary"
-              />
-              <span>Consultations & SOAP</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={sections.prescriptions}
-                onChange={() => toggleSection("prescriptions")}
-                className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary"
-              />
-              <span>Prescriptions (Rx)</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={sections.labReports}
-                onChange={() => toggleSection("labReports")}
-                className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary"
-              />
-              <span>Diagnostic Lab Tests</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={sections.billing}
-                onChange={() => toggleSection("billing")}
-                className="w-4 h-4 text-primary rounded border-slate-300 focus:ring-primary"
-              />
-              <span>Billing Clearance</span>
-            </label>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {[
+              { key: "header", label: "Hospital Letterhead" },
+              { key: "profile", label: "Patient Profile" },
+              { key: "admission", label: "Inpatient Stay / Bed" },
+              { key: "consultations", label: "Consultations & SOAP" },
+              { key: "prescriptions", label: "Prescriptions (Rx)" },
+              { key: "labReports", label: "Diagnostic Lab Tests" },
+              { key: "billing", label: "Billing Clearance" },
+            ].map(({ key, label }) => (
+              <label
+                key={key}
+                className={`flex items-center gap-1.5 cursor-pointer px-2.5 py-1 rounded-lg border text-xs font-medium transition ${
+                  sections[key]
+                    ? "bg-primary/5 border-primary/30 text-slate-800"
+                    : "bg-white border-slate-200 text-slate-500"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={sections[key]}
+                  onChange={() => toggleSection(key)}
+                  className="w-3.5 h-3.5 text-primary rounded border-slate-300 focus:ring-primary accent-primary"
+                />
+                <span>{label}</span>
+              </label>
+            ))}
           </div>
         </div>
 
@@ -315,6 +392,7 @@ export default function PatientDossierPrintModal({
           ) : (
             <div
               id="printable-dossier"
+              ref={printableRef}
               className="max-w-4xl mx-auto bg-white p-8 md:p-12 shadow-md rounded-2xl border border-slate-200 print:shadow-none print:border-none print:p-0 print:max-w-none print:rounded-none space-y-8 text-slate-800"
             >
               {/* SECTION 1: Hospital Letterhead */}

@@ -425,11 +425,10 @@ export default function Laboratory() {
                           </td>
                           <td className="px-md py-3">
                             <span
-                              className={`px-sm py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                                isUrgent
-                                  ? "bg-error-container text-on-error-container"
-                                  : "bg-surface-variant text-on-surface-variant"
-                              }`}
+                              className={`px-sm py-1 rounded-full text-xs font-bold uppercase tracking-wider ${isUrgent
+                                ? "bg-error-container text-on-error-container"
+                                : "bg-surface-variant text-on-surface-variant"
+                                }`}
                             >
                               {record.priority || "NORMAL"}
                             </span>

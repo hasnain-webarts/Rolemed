@@ -2,10 +2,9 @@ import { NextResponse } from 'next/server';
 import connectDB from '@/db/connectDB';
 import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import PharmacyInvoice from '@/models/PharmacyInvoice';
-import Medicine from '@/models/Medicine';
 import Prescription from '@/models/Prescription';
 import Counter from '@/models/Counter';
-import escapeRegex from '@/lib/escapeRegex';
+import { findMedicineByNameOrSku, deductMedicineStock } from '@/lib/inventoryUtils';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -52,21 +51,31 @@ export async function GET(req) {
       ];
     }
 
-    const [invoices, allForStats] = await Promise.all([
+    const [invoices, statsRows] = await Promise.all([
       PharmacyInvoice.find(query).sort({ createdAt: -1 }).limit(limit).lean(),
-      PharmacyInvoice.find({}).select('totalAmount paymentStatus').lean(),
+      PharmacyInvoice.aggregate([
+        {
+          $group: {
+            _id: '$paymentStatus',
+            count: { $sum: 1 },
+            revenue: { $sum: { $ifNull: ['$totalAmount', 0] } },
+          },
+        },
+      ]),
     ]);
 
+    let totalInvoices = 0;
     let totalRevenue = 0;
     let paidCount = 0;
     let unpaidCount = 0;
 
-    for (const inv of allForStats) {
-      if (inv.paymentStatus === 'Paid') {
-        paidCount++;
-        totalRevenue += inv.totalAmount || 0;
-      } else if (inv.paymentStatus === 'Unpaid') {
-        unpaidCount++;
+    for (const row of statsRows) {
+      totalInvoices += row.count || 0;
+      if (row._id === 'Paid') {
+        paidCount = row.count || 0;
+        totalRevenue += row.revenue || 0;
+      } else if (row._id === 'Unpaid') {
+        unpaidCount = row.count || 0;
       }
     }
 
@@ -77,7 +86,7 @@ export async function GET(req) {
         currency: 'PKR',
         invoices,
         summary: {
-          totalInvoices: allForStats.length,
+          totalInvoices,
           totalRevenue: Math.round(totalRevenue * 100) / 100,
           paidCount,
           unpaidCount,
@@ -133,7 +142,18 @@ export async function POST(req) {
       }
     }
 
-    // Process and validate items & calculate totals
+    // Validate stock availability upfront before creating invoice or deducting anything
+    if (!alreadyDeducted) {
+      const stockResult = await deductMedicineStock(items);
+      if (!stockResult.ok) {
+        return NextResponse.json(
+          { success: false, error: stockResult.error },
+          { status: stockResult.status }
+        );
+      }
+    }
+
+    // Process and validate items against authoritative Medicine pricing
     let calculatedSubtotal = 0;
     const processedItems = [];
 
@@ -143,8 +163,10 @@ export async function POST(req) {
 
       const qtyUnits = Math.max(1, parseInt(item.qtyUnits || item.qty, 10) || 1);
       const packs = Math.max(0, parseFloat(item.packs) || 0);
-      const pricePerPack = Math.max(0, parseFloat(item.pricePerPack) || 0);
-      const unitPrice = Math.max(0, parseFloat(item.unitPrice || item.price) || 0);
+      const med = await findMedicineByNameOrSku(name, item.sku);
+
+      const pricePerPack = med ? Math.max(0, Number(med.pricePerPack) || 0) : Math.max(0, parseFloat(item.pricePerPack) || 0);
+      const unitPrice = med ? Math.max(0, Number(med.unitPrice) || 0) : Math.max(0, parseFloat(item.unitPrice || item.price) || 0);
 
       // Calculate line total: if billed by pack, packs * pricePerPack; otherwise qtyUnits * unitPrice
       let lineTotal = 0;
@@ -157,8 +179,8 @@ export async function POST(req) {
       calculatedSubtotal += lineTotal;
 
       processedItems.push({
-        sku: (item.sku || '').trim().toUpperCase(),
-        name,
+        sku: (med?.sku || item.sku || '').trim().toUpperCase(),
+        name: med?.name || name,
         qtyUnits,
         packs,
         pricePerPack,
@@ -166,36 +188,6 @@ export async function POST(req) {
         totalPrice: lineTotal,
         billingType: item.billingType || 'Pack',
       });
-
-      // Deduct inventory stock for each billed item atomically
-      if (!alreadyDeducted) {
-        const nameRegex = new RegExp(`^${escapeRegex(name)}$`, 'i');
-        let med = await Medicine.findOne({
-          $or: [{ name: nameRegex }, { genericName: nameRegex }],
-        });
-
-        if (!med) {
-          const firstWord = name.split(' ')[0];
-          if (firstWord && firstWord.length >= 3) {
-            med = await Medicine.findOne({
-              $or: [
-                { name: new RegExp(escapeRegex(firstWord), 'i') },
-                { genericName: new RegExp(escapeRegex(firstWord), 'i') },
-              ],
-            });
-          }
-        }
-
-        if (med) {
-          const updated = await Medicine.findOneAndUpdate(
-            { _id: med._id, stockQuantity: { $gte: qtyUnits } },
-            { $inc: { stockQuantity: -qtyUnits } }
-          );
-          if (!updated) {
-            await Medicine.findByIdAndUpdate(med._id, { $set: { stockQuantity: 0 } });
-          }
-        }
-      }
     }
 
     const discountAmount = Math.max(0, parseFloat(discount) || 0);

@@ -1,0 +1,460 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextResponse } from 'next/server';
+
+// Mock DB connection & authGuard so route handlers execute deterministically without mutating live DB
+vi.mock('@/db/connectDB', () => ({
+  default: vi.fn(async () => {}),
+}));
+
+vi.mock('@/lib/authGuard', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    authenticateRoute: vi.fn(async () => ({
+      user: { id: '507f1f77bcf86cd799439011', name: 'Test Staff', role: 'admin' },
+    })),
+  };
+});
+
+// Mock models
+vi.mock('@/models/Medicine', () => ({
+  default: {
+    findOne: vi.fn(),
+    findOneAndUpdate: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/Prescription', () => ({
+  default: {
+    findOne: vi.fn(),
+    findById: vi.fn(),
+    findByIdAndUpdate: vi.fn(),
+    updateMany: vi.fn(),
+    find: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/DiagnosticTest', () => ({
+  default: {
+    find: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/LabOrder', () => ({
+  default: {
+    findOne: vi.fn(),
+    findOneAndUpdate: vi.fn(),
+    updateMany: vi.fn(),
+    find: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/LabInvoice', () => ({
+  default: {
+    create: vi.fn(async (doc) => ({ ...doc, _id: 'lab-inv-1' })),
+    find: vi.fn(),
+    aggregate: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/PharmacyInvoice', () => ({
+  default: {
+    create: vi.fn(async (doc) => ({ ...doc, _id: 'ph-inv-1' })),
+    find: vi.fn(),
+    aggregate: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/HospitalInvoice', () => ({
+  default: {
+    generateNextInvoiceId: vi.fn(async () => 'INV-9001'),
+    create: vi.fn(async (doc) => ({ ...doc, _id: 'hosp-inv-1' })),
+    find: vi.fn(),
+    countDocuments: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/HospitalSetting', () => ({
+  default: {
+    getSettings: vi.fn(async () => ({
+      billingMode: 'Centralized',
+      departmentBillingConfig: {
+        reception: { enabled: true, mode: 'merged', isFinal: true },
+        pharmacy: { enabled: true, mode: 'merged', isFinal: false },
+        laboratory: { enabled: true, mode: 'separate', isFinal: false },
+      },
+      pricingRules: {
+        dailyBedRateGeneralWard: 1500,
+        dailyBedRateICU: 8000,
+        dailyBedRateEmergency: 2000,
+        standardConsultationFee: 1000,
+      },
+    })),
+  },
+}));
+
+vi.mock('@/models/Counter', () => ({
+  default: {
+    getNextSequence: vi.fn(async (key) => (key === 'labInvoiceId' ? 'LAB-INV-901' : 'PH-INV-901')),
+  },
+}));
+
+vi.mock('@/models/Appointment', () => ({
+  default: {
+    findOne: vi.fn(),
+    findById: vi.fn(),
+    find: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/Admission', () => ({
+  default: {
+    findOne: vi.fn(),
+    find: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/Patient', () => ({
+  default: {
+    findOne: vi.fn(),
+    find: vi.fn(),
+  },
+}));
+
+vi.mock('@/models/AuditLog', () => ({
+  default: {
+    create: vi.fn(async () => ({})),
+  },
+}));
+
+import Medicine from '@/models/Medicine';
+import Prescription from '@/models/Prescription';
+import DiagnosticTest from '@/models/DiagnosticTest';
+import LabOrder from '@/models/LabOrder';
+import LabInvoice from '@/models/LabInvoice';
+import PharmacyInvoice from '@/models/PharmacyInvoice';
+import HospitalInvoice from '@/models/HospitalInvoice';
+import Patient from '@/models/Patient';
+import Appointment from '@/models/Appointment';
+import Admission from '@/models/Admission';
+
+import { deductMedicineStock } from '@/lib/inventoryUtils';
+import { PATCH as patchPrescription } from '@/app/api/prescriptions/[id]/route';
+import { GET as getLabInvoices, POST as postLabInvoice } from '@/app/api/lab/invoices/route';
+import { POST as postPharmacyInvoice } from '@/app/api/pharmacy/invoices/route';
+import { GET as getHospitalInvoices, POST as postHospitalInvoice } from '@/app/api/billing/invoices/route';
+import { GET as getPendingCharges } from '@/app/api/billing/pending-charges/route';
+
+const leanWrap = (val) => ({
+  lean: vi.fn(async () => val),
+  select: vi.fn(() => ({ lean: vi.fn(async () => val) })),
+});
+
+describe('Route Handler Verification for Billing, Dispense & Inventory Fixes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe('lib/inventoryUtils.js — deductMedicineStock', () => {
+    it('blocks with 409 before deducting any item if a later item has insufficient stock', async () => {
+      Medicine.findOne
+        .mockResolvedValueOnce({ _id: 'med-1', name: 'Panadol', sku: 'MED-1', stockQuantity: 50 })
+        .mockResolvedValueOnce({ _id: 'med-2', name: 'Augmentin', sku: 'MED-2', stockQuantity: 2 });
+
+      const result = await deductMedicineStock([
+        { name: 'Panadol', sku: 'MED-1', qtyNeeded: 10 },
+        { name: 'Augmentin', sku: 'MED-2', qtyNeeded: 5 },
+      ]);
+
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(409);
+      expect(result.error).toContain('Augmentin');
+      expect(result.error).toContain('2 available, 5 requested');
+      expect(Medicine.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('atomically decrements stockQuantity when all items have sufficient stock', async () => {
+      Medicine.findOne.mockResolvedValueOnce({
+        _id: 'med-1',
+        name: 'Panadol',
+        sku: 'MED-1',
+        stockQuantity: 50,
+      });
+      Medicine.findOneAndUpdate.mockResolvedValueOnce({ _id: 'med-1', stockQuantity: 40 });
+
+      const result = await deductMedicineStock([{ name: 'Panadol', sku: 'MED-1', qtyNeeded: 10 }]);
+      expect(result).toEqual({ ok: true });
+      expect(Medicine.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: 'med-1', stockQuantity: { $gte: 10 } },
+        { $inc: { stockQuantity: -10 } },
+        { new: true }
+      );
+    });
+  });
+
+  describe('PATCH /api/prescriptions/[id] — Dispense Rx', () => {
+    it('returns 409 Conflict when stock is insufficient and does not mark Dispensed', async () => {
+      Prescription.findOne.mockResolvedValueOnce({
+        _id: 'rx-obj-1',
+        prescriptionId: 'RX-101',
+        status: 'Pending',
+        paymentStatus: 'Unpaid',
+        drugs: [{ name: 'Augmentin', qtyNeeded: 10 }],
+      });
+      Medicine.findOne.mockResolvedValueOnce({ _id: 'med-2', name: 'Augmentin', stockQuantity: 3 });
+
+      const req = new Request('http://localhost:3000/api/prescriptions/RX-101', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Dispensed', paymentStatus: 'Paid' }),
+      });
+
+      const res = await patchPrescription(req, { params: Promise.resolve({ id: 'RX-101' }) });
+      expect(res.status).toBe(409);
+      const data = await res.json();
+      expect(data.success).toBe(false);
+      expect(data.error).toContain('Insufficient stock');
+      expect(Prescription.findByIdAndUpdate).not.toHaveBeenCalled();
+    });
+
+    it('never marks an Unpaid prescription as Paid on dispense even if client sends Paid', async () => {
+      Prescription.findOne.mockResolvedValueOnce({
+        _id: 'rx-obj-2',
+        prescriptionId: 'RX-102',
+        status: 'Pending',
+        paymentStatus: 'Unpaid',
+        drugs: [{ name: 'Panadol', qtyNeeded: 5 }],
+      });
+      Medicine.findOne.mockResolvedValueOnce({ _id: 'med-1', name: 'Panadol', stockQuantity: 20 });
+      Medicine.findOneAndUpdate.mockResolvedValueOnce({ _id: 'med-1', stockQuantity: 15 });
+      Prescription.findByIdAndUpdate.mockResolvedValueOnce({
+        _id: 'rx-obj-2',
+        prescriptionId: 'RX-102',
+        status: 'Dispensed',
+        paymentStatus: 'Unpaid',
+      });
+
+      const req = new Request('http://localhost:3000/api/prescriptions/RX-102', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Dispensed', paymentStatus: 'Paid', paymentMethod: 'Cash' }),
+      });
+
+      const res = await patchPrescription(req, { params: Promise.resolve({ id: 'RX-102' }) });
+      expect(res.status).toBe(200);
+      expect(Prescription.findByIdAndUpdate).toHaveBeenCalledWith(
+        'rx-obj-2',
+        expect.objectContaining({
+          $set: expect.objectContaining({
+            status: 'Dispensed',
+            paymentStatus: 'Unpaid',
+            paymentMethod: 'Pending',
+          }),
+        }),
+        expect.any(Object)
+      );
+    });
+  });
+
+  describe('POST /api/lab/invoices — Authoritative Tariff & Waived Status', () => {
+    it('overrides spoofed client price using DiagnosticTest catalog and preserves Waived status', async () => {
+      DiagnosticTest.find.mockReturnValueOnce(
+        leanWrap([{ testCode: 'T-CBC', testName: 'Complete Blood Count (CBC)', category: 'Hematology', price: 950 }])
+      );
+      LabOrder.findOneAndUpdate.mockResolvedValueOnce({});
+
+      const req = new Request('http://localhost:3000/api/lab/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientName: 'Charity Patient',
+          tests: [{ testCode: 'T-CBC', testName: 'Complete Blood Count (CBC)', price: 1 }],
+          paymentStatus: 'Waived',
+          advancePaid: 0,
+        }),
+      });
+
+      const res = await postLabInvoice(req);
+      expect(res.status).toBe(201);
+      const data = await res.json();
+      expect(data.invoice.subtotal).toBe(950);
+      expect(data.invoice.totalAmount).toBe(950);
+      expect(data.invoice.paymentStatus).toBe('Waived');
+      expect(data.invoice.balanceDue).toBe(0);
+    });
+  });
+
+  describe('POST /api/pharmacy/invoices — Authoritative Medicine Pricing & 409 Stock Block', () => {
+    it('returns 409 when walk-in sale exceeds available stock', async () => {
+      Medicine.findOne.mockResolvedValueOnce({
+        _id: 'med-3',
+        name: 'Brufen 400mg',
+        sku: 'MED-BRU',
+        stockQuantity: 4,
+        pricePerPack: 120,
+        unitPrice: 12,
+      });
+
+      const req = new Request('http://localhost:3000/api/pharmacy/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientName: 'Walk-In Customer',
+          items: [{ sku: 'MED-BRU', name: 'Brufen 400mg', qtyUnits: 10, billingType: 'Unit', unitPrice: 1 }],
+        }),
+      });
+
+      const res = await postPharmacyInvoice(req);
+      expect(res.status).toBe(409);
+      expect(PharmacyInvoice.create).not.toHaveBeenCalled();
+    });
+
+    it('overrides spoofed unitPrice from Medicine catalog on valid walk-in sale', async () => {
+      Medicine.findOne.mockResolvedValue({
+        _id: 'med-3',
+        name: 'Brufen 400mg',
+        sku: 'MED-BRU',
+        stockQuantity: 30,
+        pricePerPack: 120,
+        unitPrice: 12,
+      });
+      Medicine.findOneAndUpdate.mockResolvedValueOnce({ _id: 'med-3', stockQuantity: 25 });
+
+      const req = new Request('http://localhost:3000/api/pharmacy/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientName: 'Walk-In Customer',
+          items: [{ sku: 'MED-BRU', name: 'Brufen 400mg', qtyUnits: 5, billingType: 'Unit', unitPrice: 1 }],
+        }),
+      });
+
+      const res = await postPharmacyInvoice(req);
+      expect(res.status).toBe(201);
+      const data = await res.json();
+      expect(data.invoice.subtotal).toBe(60); // 5 * 12, not 5 * 1
+      expect(data.invoice.totalAmount).toBe(60);
+    });
+  });
+
+  describe('POST /api/billing/invoices — Consolidated Pricing & Prescription Status', () => {
+    it('resolves authoritative LabOrder + Prescription prices and only sets paymentStatus Paid (not Dispensed)', async () => {
+      DiagnosticTest.find.mockReturnValueOnce(
+        leanWrap([{ testCode: 'T-LIP', testName: 'Lipid Profile', price: 1800 }])
+      );
+      Prescription.findOne.mockReturnValueOnce(
+        leanWrap({ _id: 'rx-1', prescriptionId: 'RX-500', totalAmount: 750 })
+      );
+      LabOrder.findOne.mockReturnValueOnce(
+        leanWrap({ orderId: 'REQ-500', testName: 'Lipid Profile' })
+      );
+      Prescription.updateMany.mockResolvedValueOnce({});
+      LabOrder.updateMany.mockResolvedValueOnce({});
+
+      const req = new Request('http://localhost:3000/api/billing/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientId: 'PAT-001',
+          patientName: 'Muhammad Ali',
+          paymentStatus: 'Paid',
+          items: [
+            { department: 'Pharmacy', itemType: 'Medication', name: 'Rx-500', referenceId: 'RX-500', unitPrice: 1, totalPrice: 1 },
+            { department: 'Laboratory', itemType: 'Diagnostic Test', name: 'Lipid Profile', referenceId: 'REQ-500', unitPrice: 1, totalPrice: 1 },
+          ],
+        }),
+      });
+
+      const res = await postHospitalInvoice(req);
+      expect(res.status).toBe(201);
+      const data = await res.json();
+      expect(data.invoice.subtotal).toBe(2550); // 750 + 1800
+      expect(data.invoice.totalAmount).toBe(2550);
+
+      // Must update paymentStatus: 'Paid' ONLY without setting status: 'Dispensed'
+      expect(Prescription.updateMany).toHaveBeenCalledWith(
+        { consultationId: 'RX-500' },
+        { paymentStatus: 'Paid' }
+      );
+    });
+  });
+
+  describe('GET /api/billing/pending-charges — Dynamic DiagnosticTest Tariffs', () => {
+    it('returns catalog price for matching LabOrders and 800 fallback for unlisted tests', async () => {
+      HospitalInvoice.find.mockReturnValueOnce(leanWrap([]));
+      LabInvoice.find.mockReturnValueOnce(leanWrap([]));
+      DiagnosticTest.find.mockReturnValueOnce(
+        leanWrap([{ testCode: 'T-CBC', testName: 'Complete Blood Count (CBC)', price: 950 }])
+      );
+      Patient.findOne.mockReturnValueOnce(
+        leanWrap({ _id: 'p1', patientId: 'PAT-001', name: 'Muhammad Ali', phone: '03001234567' })
+      );
+      Admission.findOne.mockReturnValueOnce(leanWrap(null));
+      Appointment.find.mockReturnValueOnce(leanWrap([]));
+      Prescription.find.mockReturnValueOnce(leanWrap([]));
+      LabOrder.find.mockReturnValueOnce(
+        leanWrap([
+          { orderId: 'REQ-1', testName: 'Complete Blood Count (CBC)', priority: 'Routine', doctorName: 'Dr. Raza' },
+          { orderId: 'REQ-2', testName: 'Custom Unlisted Assay', priority: 'Routine', doctorName: 'Dr. Raza' },
+        ])
+      );
+
+      const req = new Request('http://localhost:3000/api/billing/pending-charges?patientId=PAT-001&department=Laboratory');
+      const res = await getPendingCharges(req);
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.charges.labOrders[0].fee).toBe(950);
+      expect(data.charges.labOrders[1].fee).toBe(800);
+      expect(data.charges.subtotals.laboratory).toBe(1750);
+    });
+  });
+
+  describe('GET /api/billing/invoices & GET /api/lab/invoices — Query & Aggregation', () => {
+    it('combines search and department filters using $and without overwriting $or', async () => {
+      const chain = {
+        sort: vi.fn(() => chain),
+        skip: vi.fn(() => chain),
+        limit: vi.fn(() => chain),
+        lean: vi.fn(async () => []),
+      };
+      HospitalInvoice.find.mockReturnValueOnce(chain);
+      HospitalInvoice.countDocuments.mockResolvedValueOnce(0);
+
+      const req = new Request('http://localhost:3000/api/billing/invoices?search=Ali&department=Pharmacy');
+      const res = await getHospitalInvoices(req);
+      expect(res.status).toBe(200);
+
+      const passedQuery = HospitalInvoice.find.mock.calls[0][0];
+      expect(passedQuery.$and).toBeDefined();
+      expect(passedQuery.$and).toHaveLength(2);
+    });
+
+    it('computes lab invoice summary via MongoDB aggregate instead of full collection scan', async () => {
+      const chain = {
+        sort: vi.fn(() => chain),
+        limit: vi.fn(() => chain),
+        lean: vi.fn(async () => []),
+      };
+      LabInvoice.find.mockReturnValueOnce(chain);
+      LabInvoice.aggregate.mockResolvedValueOnce([
+        { _id: 'Paid', count: 4, revenue: 5200 },
+        { _id: 'Unpaid', count: 2, revenue: 1800 },
+        { _id: 'Waived', count: 1, revenue: 950 },
+      ]);
+
+      const req = new Request('http://localhost:3000/api/lab/invoices');
+      const res = await getLabInvoices(req);
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(LabInvoice.aggregate).toHaveBeenCalledTimes(1);
+      expect(data.summary).toEqual({
+        totalInvoices: 7,
+        totalRevenue: 5200,
+        paidCount: 4,
+        unpaidCount: 2,
+        waivedCount: 1,
+        currency: 'PKR',
+      });
+    });
+  });
+});

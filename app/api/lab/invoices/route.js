@@ -3,6 +3,7 @@ import connectDB from '@/db/connectDB';
 import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import LabInvoice from '@/models/LabInvoice';
 import LabOrder from '@/models/LabOrder';
+import DiagnosticTest from '@/models/DiagnosticTest';
 import Counter from '@/models/Counter';
 import escapeRegex from '@/lib/escapeRegex';
 
@@ -55,24 +56,34 @@ export async function GET(req) {
       ];
     }
 
-    const [invoices, allForStats] = await Promise.all([
+    const [invoices, statsRows] = await Promise.all([
       LabInvoice.find(query).sort({ createdAt: -1 }).limit(limit).lean(),
-      LabInvoice.find({}).select('totalAmount paymentStatus').lean(),
+      LabInvoice.aggregate([
+        {
+          $group: {
+            _id: '$paymentStatus',
+            count: { $sum: 1 },
+            revenue: { $sum: { $ifNull: ['$totalAmount', 0] } },
+          },
+        },
+      ]),
     ]);
 
+    let totalInvoices = 0;
     let totalRevenue = 0;
     let paidCount = 0;
     let unpaidCount = 0;
     let waivedCount = 0;
 
-    for (const inv of allForStats) {
-      if (inv.paymentStatus === 'Paid') {
-        paidCount++;
-        totalRevenue += inv.totalAmount || 0;
-      } else if (inv.paymentStatus === 'Unpaid') {
-        unpaidCount++;
-      } else if (inv.paymentStatus === 'Waived') {
-        waivedCount++;
+    for (const row of statsRows) {
+      totalInvoices += row.count || 0;
+      if (row._id === 'Paid') {
+        paidCount = row.count || 0;
+        totalRevenue += row.revenue || 0;
+      } else if (row._id === 'Unpaid') {
+        unpaidCount = row.count || 0;
+      } else if (row._id === 'Waived') {
+        waivedCount = row.count || 0;
       }
     }
 
@@ -83,7 +94,7 @@ export async function GET(req) {
         currency: 'PKR',
         invoices,
         summary: {
-          totalInvoices: allForStats.length,
+          totalInvoices,
           totalRevenue: Math.round(totalRevenue * 100) / 100,
           paidCount,
           unpaidCount,
@@ -130,21 +141,27 @@ export async function POST(req) {
       );
     }
 
-    // Process and validate tests & calculate PKR totals
+    // Process and validate tests against authoritative DiagnosticTest catalog
+    const catalogTests = await DiagnosticTest.find({}).select('testCode testName category price').lean();
     let calculatedSubtotal = 0;
     const processedTests = [];
 
     for (const item of tests) {
       const testName = (item.testName || item.name || '').trim();
+      const testCode = (item.testCode || item.code || '').trim().toUpperCase();
       if (!testName) continue;
 
-      const price = Math.max(0, parseFloat(item.price) || 0);
+      const matched =
+        (testCode && catalogTests.find((t) => (t.testCode || '').toUpperCase() === testCode)) ||
+        catalogTests.find((t) => (t.testName || '').trim().toLowerCase() === testName.toLowerCase());
+
+      const price = matched ? Math.max(0, Number(matched.price) || 0) : Math.max(0, parseFloat(item.price) || 0);
       calculatedSubtotal += price;
 
       processedTests.push({
-        testCode: (item.testCode || item.code || '').trim().toUpperCase(),
-        testName,
-        category: (item.category || 'General Diagnostic').trim(),
+        testCode: matched?.testCode || testCode,
+        testName: matched?.testName || testName,
+        category: (matched?.category || item.category || 'General Diagnostic').trim(),
         price,
       });
     }
@@ -160,10 +177,13 @@ export async function POST(req) {
     const finalTotal = Math.max(0, Math.round((calculatedSubtotal - numericDiscount) * 100) / 100);
     const numericAdvance = Math.max(0, parseFloat(body.advancePaid || 0));
     const cappedAdvance = Math.min(finalTotal, numericAdvance);
-    const balanceRemaining = Math.max(0, Math.round((finalTotal - cappedAdvance) * 100) / 100);
+    const isWaived = paymentStatus === 'Waived';
+    const balanceRemaining = isWaived ? 0 : Math.max(0, Math.round((finalTotal - cappedAdvance) * 100) / 100);
 
     let derivedStatus = paymentStatus;
-    if (balanceRemaining <= 0) {
+    if (isWaived) {
+      derivedStatus = 'Waived';
+    } else if (balanceRemaining <= 0) {
       derivedStatus = 'Paid';
     } else if (cappedAdvance > 0) {
       derivedStatus = 'Partially Paid';

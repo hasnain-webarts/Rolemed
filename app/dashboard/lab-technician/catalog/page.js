@@ -312,11 +312,10 @@ export default function LabTestCatalogPage() {
           {/* Alert Notification */}
           {notification && (
             <div
-              className={`p-4 rounded-xl border text-sm font-semibold flex items-center justify-between animate-in fade-in ${
-                notification.type === 'error'
-                  ? 'bg-rose-50 border-rose-200 text-rose-700'
-                  : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-              }`}
+              className={`p-4 rounded-xl border text-sm font-semibold flex items-center justify-between animate-in fade-in ${notification.type === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                }`}
             >
               <div className="flex items-center gap-2">
                 {notification.type === 'error' ? (
@@ -387,11 +386,10 @@ export default function LabTestCatalogPage() {
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCategory(cat)}
-                    className={`cursor-pointer px-3.5 py-1.5 rounded-xl text-xs font-bold transition shrink-0 ${
-                      selectedCategory === cat
-                        ? 'bg-primary text-white shadow-xs'
-                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
+                    className={`cursor-pointer px-3.5 py-1.5 rounded-xl text-xs font-bold transition shrink-0 ${selectedCategory === cat
+                      ? 'bg-primary text-white shadow-xs'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
                   >
                     {cat}
                   </button>
@@ -464,11 +462,10 @@ export default function LabTestCatalogPage() {
                         <button
                           type="button"
                           onClick={() => handleToggleActive(test)}
-                          className={`cursor-pointer px-2.5 py-1 rounded-full text-[10px] font-bold transition ${
-                            test.isActive !== false
-                              ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                              : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                          }`}
+                          className={`cursor-pointer px-2.5 py-1 rounded-full text-[10px] font-bold transition ${test.isActive !== false
+                            ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                            : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                            }`}
                         >
                           {test.isActive !== false ? 'Active' : 'Disabled'}
                         </button>

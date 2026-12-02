@@ -2,9 +2,7 @@ import { NextResponse } from 'next/server';
 import connectDB from '@/db/connectDB';
 import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import Prescription from '@/models/Prescription';
-import Medicine from '@/models/Medicine';
-import HospitalSetting from '@/models/HospitalSetting';
-import escapeRegex from '@/lib/escapeRegex';
+import { deductMedicineStock } from '@/lib/inventoryUtils';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -86,59 +84,21 @@ export async function PATCH(req, { params }) {
     }
 
     if (isNowDispensed) {
-      const settings = await HospitalSetting.getSettings();
-      const pharmCfg = settings?.departmentBillingConfig?.pharmacy;
-      const pharmacyCanBill = pharmCfg
-        ? Boolean(pharmCfg.enabled && (pharmCfg.mode === 'separate' || pharmCfg.isFinal))
-        : Boolean(settings?.enabledBillingDepartments?.pharmacy);
-
       updateData.dispensedAt = new Date();
       updateData.dispensedBy = user?.name || body.dispensedBy || 'Clinical Pharmacist';
+      // Dispensing never marks an unpaid prescription as Paid; settlement happens on Billing pages
+      updateData.paymentStatus = existingRx.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid';
+      updateData.paymentMethod =
+        existingRx.paymentStatus === 'Paid' ? existingRx.paymentMethod || 'Cash' : 'Pending';
 
-      if (pharmacyCanBill) {
-        updateData.paymentStatus = body.paymentStatus || 'Paid';
-        updateData.paymentMethod = body.paymentMethod || 'Cash';
-      } else {
-        updateData.paymentStatus = existingRx.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid';
-        updateData.paymentMethod = existingRx.paymentStatus === 'Paid' ? (existingRx.paymentMethod || 'Cash') : 'Pending';
-      }
-
-      // Deduct inventory stock for all drugs atomically
+      // Deduct inventory stock for all drugs atomically; block with 409 if insufficient
       const drugsToDispense = body.drugs || existingRx.drugs || [];
-      for (const drug of drugsToDispense) {
-        if (!drug || !drug.name) continue;
-        const qtyNeeded = Math.max(1, parseInt(drug.qtyNeeded || drug.quantity, 10) || 1);
-        const trimmedName = drug.name.trim();
-        const nameRegex = new RegExp(`^${escapeRegex(trimmedName)}$`, 'i');
-
-        // Look up by exact name, generic name, or prefix
-        let med = await Medicine.findOne({
-          $or: [{ name: nameRegex }, { genericName: nameRegex }],
-        });
-
-        if (!med) {
-          const firstWord = trimmedName.split(' ')[0];
-          if (firstWord && firstWord.length >= 3) {
-            med = await Medicine.findOne({
-              $or: [
-                { name: new RegExp(escapeRegex(firstWord), 'i') },
-                { genericName: new RegExp(escapeRegex(firstWord), 'i') },
-              ],
-            });
-          }
-        }
-
-        if (med) {
-          // Atomic stock decrement with negative inventory protection
-          const updated = await Medicine.findOneAndUpdate(
-            { _id: med._id, stockQuantity: { $gte: qtyNeeded } },
-            { $inc: { stockQuantity: -qtyNeeded } },
-            { new: true }
-          );
-          if (!updated) {
-            await Medicine.findByIdAndUpdate(med._id, { $set: { stockQuantity: 0 } });
-          }
-        }
+      const stockResult = await deductMedicineStock(drugsToDispense);
+      if (!stockResult.ok) {
+        return NextResponse.json(
+          { success: false, error: stockResult.error },
+          { status: stockResult.status }
+        );
       }
     }
 

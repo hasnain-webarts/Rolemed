@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { AlertCircle, ArrowRight, CreditCard, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowRight, CreditCard, Receipt, RefreshCw } from 'lucide-react';
 import BillingDesk from '@/components/BillingDesk';
 import Footer from '@/components/Footer';
 
@@ -11,7 +11,7 @@ import Footer from '@/components/Footer';
  * for any clinical department (e.g., Laboratory, Pharmacy):
  * - Disabled: shows disabled notice
  * - Merged (non-final): shows notice redirecting to the active Final Counter
- * - Merged + Final: mounts the consolidated Hospital BillingDesk
+ * - Merged + Final: mounts the consolidated Hospital BillingDesk (plus optional Walk-In POS tab)
  * - Separate: renders the department's own autonomous POS (children)
  */
 export default function DepartmentBillingGate({
@@ -20,11 +20,13 @@ export default function DepartmentBillingGate({
   portalTitle,
   fallbackHref = '/dashboard',
   fallbackLabel = 'Return to Workspace',
+  walkInTabLabel = '',
   children,
 }) {
   const deptKey = department.toLowerCase();
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [finalSubView, setFinalSubView] = useState('hospital'); // 'hospital' | 'walkin'
   const [config, setConfig] = useState({
     enabled: true,
     mode: deptKey === 'laboratory' ? 'separate' : 'merged',
@@ -127,6 +129,10 @@ export default function DepartmentBillingGate({
   }
 
   if (config.mode === 'merged' && !config.isFinal) {
+    if (walkInTabLabel) {
+      return children;
+    }
+
     return (
       <div className="flex bg-background min-h-screen text-on-surface">
         {SidebarComponent && <SidebarComponent />}
@@ -173,7 +179,56 @@ export default function DepartmentBillingGate({
     );
   }
 
-  if (config.mode === 'merged' && config.isFinal) {
+  if ((config.mode === 'merged' && config.isFinal) || (config.mode === 'separate' && walkInTabLabel)) {
+    if (walkInTabLabel) {
+      return (
+        <div className="flex flex-col h-screen overflow-hidden">
+          <div className="bg-surface-container-lowest border-b border-outline-variant/20 px-6 py-2 flex items-center justify-between shrink-0 z-40">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFinalSubView('hospital')}
+                className={`cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  finalSubView === 'hospital'
+                    ? 'bg-primary text-on-primary shadow-xs'
+                    : 'text-outline hover:bg-surface-container'
+                }`}
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>Hospital Patient Billing</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setFinalSubView('walkin')}
+                className={`cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  finalSubView === 'walkin'
+                    ? 'bg-primary text-on-primary shadow-xs'
+                    : 'text-outline hover:bg-surface-container'
+                }`}
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>{walkInTabLabel}</span>
+              </button>
+            </div>
+            <span className="text-[11px] font-semibold text-outline">
+              {department} Final Counter
+            </span>
+          </div>
+          <div className="flex-1 min-h-0 overflow-hidden">
+            {finalSubView === 'hospital' ? (
+              <BillingDesk
+                department={department}
+                SidebarComponent={SidebarComponent}
+                portalTitle={portalTitle || `${department} Final Consolidated Cashier Desk`}
+              />
+            ) : (
+              children
+            )}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <BillingDesk
         department={department}

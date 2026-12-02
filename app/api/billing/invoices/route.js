@@ -5,7 +5,11 @@ import HospitalInvoice from '@/models/HospitalInvoice';
 import HospitalSetting from '@/models/HospitalSetting';
 import Prescription from '@/models/Prescription';
 import LabOrder from '@/models/LabOrder';
+import DiagnosticTest from '@/models/DiagnosticTest';
+import Appointment from '@/models/Appointment';
+import Admission from '@/models/Admission';
 import AuditLog from '@/models/AuditLog';
+import { resolveLabOrderFee } from '@/lib/labCatalogUtils';
 import { escapeRegex } from '@/lib/escapeRegex';
 import mongoose from 'mongoose';
 
@@ -29,15 +33,18 @@ export async function GET(req) {
     const skip = (page - 1) * limit;
 
     const query = {};
+    const andConditions = [];
 
     if (search) {
       const safeRegex = new RegExp(escapeRegex(search), 'i');
-      query.$or = [
-        { invoiceId: safeRegex },
-        { patientName: safeRegex },
-        { patientId: safeRegex },
-        { patientPhone: safeRegex },
-      ];
+      andConditions.push({
+        $or: [
+          { invoiceId: safeRegex },
+          { patientName: safeRegex },
+          { patientId: safeRegex },
+          { patientPhone: safeRegex },
+        ],
+      });
     }
 
     if (status && ['Paid', 'Unpaid', 'Waived', 'Refunded'].includes(status)) {
@@ -45,10 +52,18 @@ export async function GET(req) {
     }
 
     if (department && department !== 'All') {
-      query.$or = [
-        { issuedDepartment: department },
-        { 'items.department': department },
-      ];
+      andConditions.push({
+        $or: [
+          { issuedDepartment: department },
+          { 'items.department': department },
+        ],
+      });
+    }
+
+    if (andConditions.length === 1) {
+      Object.assign(query, andConditions[0]);
+    } else if (andConditions.length > 1) {
+      query.$and = andConditions;
     }
 
     const [invoices, total] = await Promise.all([
@@ -116,19 +131,74 @@ export async function POST(req) {
     }
 
     await connectDB();
-    const settings = await HospitalSetting.getSettings();
+    const [settings, catalogTests] = await Promise.all([
+      HospitalSetting.getSettings(),
+      DiagnosticTest.find({}).select('testCode testName price').lean(),
+    ]);
 
-    // Verify subtotal and calculate item line totals
+    // Verify subtotal and resolve authoritative prices from DB when referenceId exists
     let computedSubtotal = 0;
-    const validatedItems = items.map((it) => {
-      const qty = Math.max(1, Number(it.quantity) || 1);
-      const unitPrice = Math.max(0, Number(it.unitPrice) || 0);
-      const lineTotal = Number(it.totalPrice) > 0 ? Number(it.totalPrice) : qty * unitPrice;
-      computedSubtotal += lineTotal;
+    const validatedItems = [];
 
+    for (const it of items) {
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      let unitPrice = Math.max(0, Number(it.unitPrice) || 0);
+      let lineTotal = Number(it.totalPrice) > 0 ? Number(it.totalPrice) : qty * unitPrice;
+      const refId = (it.referenceId || '').trim();
+
+      if (refId) {
+        if (it.itemType === 'Medication' || it.department === 'Pharmacy') {
+          const rx = mongoose.Types.ObjectId.isValid(refId)
+            ? await Prescription.findById(refId).lean()
+            : await Prescription.findOne({ $or: [{ prescriptionId: refId }, { consultationId: refId }] }).lean();
+          if (rx) {
+            const rxTotal = Number(rx.totalAmount) || (rx.drugs || []).reduce(
+              (acc, d) => acc + (Number(d.totalPrice) || (Number(d.unitPrice || 0) * Number(d.qtyNeeded || 1))),
+              0
+            );
+            if (rxTotal > 0) {
+              unitPrice = rxTotal;
+              lineTotal = rxTotal;
+            }
+          }
+        } else if (it.itemType === 'Diagnostic Test' || it.department === 'Laboratory') {
+          const labOrder = await LabOrder.findOne({ orderId: refId }).lean();
+          if (labOrder) {
+            const fee = resolveLabOrderFee(labOrder, catalogTests);
+            unitPrice = fee;
+            lineTotal = fee * qty;
+          }
+        } else if (it.itemType === 'Consultation') {
+          const apt = mongoose.Types.ObjectId.isValid(refId)
+            ? await Appointment.findById(refId).lean()
+            : await Appointment.findOne({ appointmentId: refId }).lean();
+          if (apt) {
+            const fee = Number(apt.fee) > 0 ? Number(apt.fee) : (settings.pricingRules?.standardConsultationFee || 1000);
+            unitPrice = fee;
+            lineTotal = fee * qty;
+          }
+        } else if (it.itemType === 'Bed Stay') {
+          const adm = await Admission.findOne({ admissionId: refId }).lean();
+          if (adm) {
+            const admissionTime = new Date(adm.admissionDate).getTime();
+            const stayDays = Math.max(1, Math.ceil(Math.max(0, Date.now() - admissionTime) / (1000 * 60 * 60 * 24)));
+            const wardUpper = (adm.ward || '').toUpperCase();
+            let dailyRate = settings.pricingRules?.dailyBedRateGeneralWard || 1500;
+            if (wardUpper.includes('ICU') || wardUpper.includes('INTENSIVE')) {
+              dailyRate = settings.pricingRules?.dailyBedRateICU || 8000;
+            } else if (wardUpper.includes('EMERGENCY') || wardUpper.includes('TRAUMA') || /\bER\b/.test(wardUpper)) {
+              dailyRate = settings.pricingRules?.dailyBedRateEmergency || 2000;
+            }
+            unitPrice = dailyRate;
+            lineTotal = stayDays * dailyRate;
+          }
+        }
+      }
+
+      computedSubtotal += lineTotal;
       const title = it.itemName || it.name || 'Clinical Service';
 
-      return {
+      validatedItems.push({
         department: it.department || 'Reception',
         itemType: it.itemType || 'Service',
         name: title,
@@ -136,9 +206,9 @@ export async function POST(req) {
         quantity: qty,
         unitPrice,
         totalPrice: lineTotal,
-        referenceId: it.referenceId || '',
-      };
-    });
+        referenceId: refId,
+      });
+    }
 
     const numDiscount = Math.max(0, Number(discount) || 0);
     const netTotal = Math.max(0, computedSubtotal - numDiscount);
@@ -178,15 +248,15 @@ export async function POST(req) {
 
       if (rxRefIds.length > 0) {
         for (const refId of rxRefIds) {
+          // Only mark Paid here; stock deduction and Dispensed status happen in Dispense Rx
           if (mongoose.Types.ObjectId.isValid(refId)) {
             await Prescription.findByIdAndUpdate(refId, {
               paymentStatus: 'Paid',
-              status: 'Dispensed',
             });
           } else {
             await Prescription.updateMany(
               { consultationId: refId },
-              { paymentStatus: 'Paid', status: 'Dispensed' }
+              { paymentStatus: 'Paid' }
             );
           }
         }

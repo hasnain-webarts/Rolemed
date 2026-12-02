@@ -232,13 +232,31 @@ describe('Configurable Hospital Billing & Financial Routing System', () => {
       expect(canDepartmentBill(labCfg)).toBe(true);
       expect(canDepartmentBill(disabledCfg)).toBe(false);
 
-      // Server-side Rx dispense payment enforcement when Pharmacy cannot bill
-      const resolveDispensePayment = (canBill, existingStatus, requestedStatus) =>
-        canBill ? requestedStatus || 'Paid' : existingStatus === 'Paid' ? 'Paid' : 'Unpaid';
+      // Server-side Rx dispense payment enforcement: dispensing never marks an unpaid Rx as Paid
+      const resolveDispensePayment = (existingStatus) =>
+        existingStatus === 'Paid' ? 'Paid' : 'Unpaid';
 
-      expect(resolveDispensePayment(false, 'Unpaid', 'Paid')).toBe('Unpaid');
-      expect(resolveDispensePayment(false, 'Paid', 'Paid')).toBe('Paid');
-      expect(resolveDispensePayment(true, 'Unpaid', 'Paid')).toBe('Paid');
+      expect(resolveDispensePayment('Unpaid')).toBe('Unpaid');
+      expect(resolveDispensePayment('Paid')).toBe('Paid');
+    });
+
+    it('preserves Waived lab invoice status with zero balanceDue', () => {
+      const deriveLabStatus = (paymentStatus, finalTotal, advancePaid) => {
+        const isWaived = paymentStatus === 'Waived';
+        const balanceRemaining = isWaived ? 0 : Math.max(0, finalTotal - advancePaid);
+        const derivedStatus = isWaived
+          ? 'Waived'
+          : balanceRemaining <= 0
+          ? 'Paid'
+          : advancePaid > 0
+          ? 'Partially Paid'
+          : 'Unpaid';
+        return { derivedStatus, balanceRemaining };
+      };
+
+      expect(deriveLabStatus('Waived', 1500, 0)).toEqual({ derivedStatus: 'Waived', balanceRemaining: 0 });
+      expect(deriveLabStatus('Paid', 1500, 500)).toEqual({ derivedStatus: 'Partially Paid', balanceRemaining: 1000 });
+      expect(deriveLabStatus('Paid', 1500, 1500)).toEqual({ derivedStatus: 'Paid', balanceRemaining: 0 });
     });
   });
 });

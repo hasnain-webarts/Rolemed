@@ -419,11 +419,10 @@ export default function TestRequests() {
               <button
                 type="button"
                 onClick={() => setActiveTab('all')}
-                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-                  activeTab === 'all'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
-                    : 'text-outline hover:text-on-surface'
-                }`}
+                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'all'
+                  ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
+                  : 'text-outline hover:text-on-surface'
+                  }`}
               >
                 <Filter className="w-3.5 h-3.5 text-outline" />
                 All Requests
@@ -435,11 +434,10 @@ export default function TestRequests() {
               <button
                 type="button"
                 onClick={() => setActiveTab('Pending')}
-                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-                  activeTab === 'Pending'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
-                    : 'text-outline hover:text-on-surface'
-                }`}
+                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'Pending'
+                  ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
+                  : 'text-outline hover:text-on-surface'
+                  }`}
               >
                 <Clock className="w-3.5 h-3.5 text-amber-500" />
                 Pending Collection
@@ -451,11 +449,10 @@ export default function TestRequests() {
               <button
                 type="button"
                 onClick={() => setActiveTab('In Progress')}
-                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-                  activeTab === 'In Progress'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
-                    : 'text-outline hover:text-on-surface'
-                }`}
+                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'In Progress'
+                  ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
+                  : 'text-outline hover:text-on-surface'
+                  }`}
               >
                 <Activity className="w-3.5 h-3.5 text-blue-500" />
                 In Progress / Analysis
@@ -467,11 +464,10 @@ export default function TestRequests() {
               <button
                 type="button"
                 onClick={() => setActiveTab('Completed')}
-                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-                  activeTab === 'Completed'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
-                    : 'text-outline hover:text-on-surface'
-                }`}
+                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'Completed'
+                  ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
+                  : 'text-outline hover:text-on-surface'
+                  }`}
               >
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                 Completed &amp; Released
@@ -483,11 +479,10 @@ export default function TestRequests() {
               <button
                 type="button"
                 onClick={() => setActiveTab('Critical')}
-                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-                  activeTab === 'Critical'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
-                    : 'text-outline hover:text-on-surface'
-                }`}
+                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'Critical'
+                  ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
+                  : 'text-outline hover:text-on-surface'
+                  }`}
               >
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
                 Critical / Stat Alert
@@ -499,11 +494,10 @@ export default function TestRequests() {
               <button
                 type="button"
                 onClick={() => setActiveTab('Rejected')}
-                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
-                  activeTab === 'Rejected'
-                    ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
-                    : 'text-outline hover:text-on-surface'
-                }`}
+                className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'Rejected'
+                  ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
+                  : 'text-outline hover:text-on-surface'
+                  }`}
               >
                 <X className="w-3.5 h-3.5 text-rose-500" />
                 Specimen Rejected
@@ -580,13 +574,12 @@ export default function TestRequests() {
 
                       <td className="p-3.5 text-center">
                         <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            req.priority === 'Emergency'
-                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                              : req.priority === 'Urgent'
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${req.priority === 'Emergency'
+                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                            : req.priority === 'Urgent'
                               ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                               : 'bg-surface-container text-outline'
-                          }`}
+                            }`}
                         >
                           {req.priority}
                         </span>
@@ -594,17 +587,16 @@ export default function TestRequests() {
 
                       <td className="p-3.5 text-center">
                         <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            req.status === 'Completed'
-                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                              : req.status === 'In Progress'
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${req.status === 'Completed'
+                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            : req.status === 'In Progress'
                               ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
                               : req.status === 'Specimen Rejected'
-                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30'
-                              : req.status === 'Recollection Requested'
-                              ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30'
-                              : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                          }`}
+                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30'
+                                : req.status === 'Recollection Requested'
+                                  ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30'
+                                  : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                            }`}
                           title={req.rejectionReason || ''}
                         >
                           {req.status}
@@ -691,13 +683,12 @@ export default function TestRequests() {
                               </button>
                               <Link
                                 href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(req.orderId || req._id)}&patientId=${encodeURIComponent(req.patientId || '')}`}
-                                className={`cursor-pointer px-2.5 py-1.5 rounded-xl font-bold text-[11px] transition-all flex items-center gap-1 shadow-xs ${
-                                  req.billingStatus === 'Paid'
-                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
-                                    : req.billingStatus === 'Advance Paid'
+                                className={`cursor-pointer px-2.5 py-1.5 rounded-xl font-bold text-[11px] transition-all flex items-center gap-1 shadow-xs ${req.billingStatus === 'Paid'
+                                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
+                                  : req.billingStatus === 'Advance Paid'
                                     ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25'
                                     : 'bg-primary text-on-primary hover:opacity-90'
-                                }`}
+                                  }`}
                               >
                                 <Receipt className="w-3 h-3" />
                                 {req.billingStatus === 'Paid' ? 'Paid / Receipt' : req.billingStatus === 'Advance Paid' ? 'Settle Balance' : 'Settle / Bill Test'}

@@ -19,8 +19,9 @@ function PharmacistSidebar({ isOpen, onClose }) {
             .then((d) => {
                 if (isMounted && d.success && d.settings) {
                     const cfg = d.settings.departmentBillingConfig?.pharmacy;
+                    // Pharmacy always needs its billing link when enabled to serve Walk-In OTC customers
                     const canBill = cfg
-                        ? Boolean(cfg.enabled && (cfg.mode === 'separate' || cfg.isFinal))
+                        ? Boolean(cfg.enabled)
                         : Boolean(d.settings.enabledBillingDepartments?.pharmacy);
                     setBillingEnabled(canBill);
                 }

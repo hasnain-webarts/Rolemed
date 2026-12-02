@@ -22,10 +22,13 @@ import {
   AlertCircle,
   Stethoscope,
   CheckCircle2,
+  ArrowLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab = 'overview' }) {
   const [activeTab, setActiveTab] = useState(initialTab);
+  const [selectedRecord, setSelectedRecord] = useState(null);
   const [patientData, setPatientData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -37,7 +40,13 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
   if (patientKey !== prevPatientKey) {
     setPrevPatientKey(patientKey);
     setActiveTab(initialTab);
+    setSelectedRecord(null);
   }
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    setSelectedRecord(null);
+  };
 
   useEffect(() => {
     if (!isOpen || !patientId) return;
@@ -90,6 +99,24 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
   const allAdmissions = p?.allAdmissions || (p?.currentAdmission ? [p.currentAdmission] : []);
   const vitalsHistory = p?.vitalsHistory || [];
   const allergies = Array.isArray(p?.allergies) ? p.allergies : [];
+
+  // Unified chronological Past Visits timeline (Consultations + Appointments)
+  const unifiedVisits = [
+    ...consultations.map((con) => ({
+      kind: 'consultation',
+      id: con.consultationId || con._id,
+      sortTime: new Date(con.createdAt || con.date || 0).getTime(),
+      dateLabel: con.date || (con.createdAt ? new Date(con.createdAt).toLocaleDateString() : 'N/A'),
+      data: con,
+    })),
+    ...appointments.map((apt) => ({
+      kind: 'appointment',
+      id: apt.appointmentId || apt._id,
+      sortTime: new Date(apt.date || apt.createdAt || 0).getTime(),
+      dateLabel: apt.date || (apt.createdAt ? new Date(apt.createdAt).toLocaleDateString() : 'N/A'),
+      data: apt,
+    })),
+  ].sort((a, b) => b.sortTime - a.sortTime);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-xs animate-fade-in print:p-0 print:bg-white print:fixed print:inset-0">
@@ -154,7 +181,7 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
         {/* Tab Navigation Navigation Bar */}
         <div className="flex border-b border-outline-variant/20 px-6 bg-surface-container-lowest overflow-x-auto no-scrollbar shrink-0 print:hidden">
           <button
-            onClick={() => setActiveTab('overview')}
+            onClick={() => handleTabChange('overview')}
             className={`cursor-pointer px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
               activeTab === 'overview'
                 ? 'border-primary text-primary'
@@ -164,17 +191,17 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
             <User size={15} /> Clinical Overview
           </button>
           <button
-            onClick={() => setActiveTab('visits')}
+            onClick={() => handleTabChange('visits')}
             className={`cursor-pointer px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
               activeTab === 'visits'
                 ? 'border-primary text-primary'
                 : 'border-transparent text-outline hover:text-on-surface'
             }`}
           >
-            <Calendar size={15} /> Past Visits ({consultations.length + appointments.length})
+            <Calendar size={15} /> Past Visits ({unifiedVisits.length})
           </button>
           <button
-            onClick={() => setActiveTab('diagnoses')}
+            onClick={() => handleTabChange('diagnoses')}
             className={`cursor-pointer px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
               activeTab === 'diagnoses'
                 ? 'border-primary text-primary'
@@ -184,7 +211,7 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
             <Activity size={15} /> Diagnoses & ICD-10 ({consultations.filter(c => c.diagnosis).length})
           </button>
           <button
-            onClick={() => setActiveTab('prescriptions')}
+            onClick={() => handleTabChange('prescriptions')}
             className={`cursor-pointer px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
               activeTab === 'prescriptions'
                 ? 'border-primary text-primary'
@@ -194,7 +221,7 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
             <Pill size={15} /> Prescriptions ({prescriptions.length})
           </button>
           <button
-            onClick={() => setActiveTab('labs')}
+            onClick={() => handleTabChange('labs')}
             className={`cursor-pointer px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
               activeTab === 'labs'
                 ? 'border-primary text-primary'
@@ -204,7 +231,7 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
             <FlaskConical size={15} /> Diagnostic Labs ({labOrders.length})
           </button>
           <button
-            onClick={() => setActiveTab('admissions')}
+            onClick={() => handleTabChange('admissions')}
             className={`cursor-pointer px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
               activeTab === 'admissions'
                 ? 'border-primary text-primary'
@@ -231,6 +258,363 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
             <div className="py-16 text-center text-outline">
               <User size={36} className="mx-auto mb-2 text-outline-variant" />
               <p className="text-body-sm">No electronic record available for this patient.</p>
+            </div>
+          ) : selectedRecord ? (
+            <div className="space-y-5 animate-fade-in">
+              <button
+                type="button"
+                onClick={() => setSelectedRecord(null)}
+                className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-bold text-primary transition-colors"
+              >
+                <ArrowLeft size={14} /> Back to List
+              </button>
+
+              {/* DETAIL: CONSULTATION OR DIAGNOSIS */}
+              {(selectedRecord.type === 'consultation' || selectedRecord.type === 'diagnosis') && (() => {
+                const con = selectedRecord.data;
+                const linkedRx = prescriptions.filter(
+                  (rx) => con.consultationId && rx.consultationId === con.consultationId
+                );
+                const linkedLabs = labOrders.filter(
+                  (lab) => con.consultationId && lab.consultationId === con.consultationId
+                );
+
+                return (
+                  <div className="space-y-4">
+                    <div className="p-5 bg-surface-container-low border border-outline-variant/20 rounded-2xl space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-outline-variant/15">
+                        <div>
+                          <span className="text-xs font-mono font-bold text-primary bg-primary-fixed px-2.5 py-0.5 rounded-md">
+                            {con.consultationId || 'CONSULTATION'}
+                          </span>
+                          <h4 className="text-base font-bold text-on-surface mt-1.5">
+                            {con.diagnosis || 'Clinical Consultation'}
+                          </h4>
+                          <p className="text-xs text-outline">
+                            Attending Physician: <strong className="text-on-surface">{con.doctorName || 'Doctor'}</strong>
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold text-outline flex items-center gap-1">
+                          <Calendar size={14} /> {con.date || (con.createdAt ? new Date(con.createdAt).toLocaleDateString() : 'N/A')}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                        <div className="p-3 bg-white rounded-xl border border-outline-variant/15">
+                          <span className="text-[10px] font-bold text-outline uppercase block mb-1">Chief Symptoms / Reason</span>
+                          <p className="text-body-sm text-on-surface">{con.symptoms || 'Routine checkup'}</p>
+                        </div>
+                        <div className="p-3 bg-white rounded-xl border border-outline-variant/15">
+                          <span className="text-[10px] font-bold text-outline uppercase block mb-1">Assessment / Diagnosis</span>
+                          <p className="text-body-sm font-bold text-primary">{con.diagnosis || 'No formal diagnosis recorded'}</p>
+                        </div>
+                      </div>
+
+                      {con.vitals && (
+                        <div className="p-3 bg-white rounded-xl border border-outline-variant/15">
+                          <span className="text-[10px] font-bold text-outline uppercase block mb-2">Recorded Vitals</span>
+                          <div className="flex flex-wrap gap-4 text-xs">
+                            <span>BP: <strong className="text-on-surface">{con.vitals.bp || 'N/A'}</strong></span>
+                            <span>Pulse: <strong className="text-on-surface">{con.vitals.pulse || 'N/A'}</strong></span>
+                            <span>Temp: <strong className="text-on-surface">{con.vitals.temp || 'N/A'}</strong></span>
+                            {con.vitals.spO2 && <span>SpO2: <strong className="text-on-surface">{con.vitals.spO2}</strong></span>}
+                            {con.vitals.weight && <span>Weight: <strong className="text-on-surface">{con.vitals.weight}</strong></span>}
+                          </div>
+                        </div>
+                      )}
+
+                      {con.notes && (
+                        <div className="p-3.5 bg-white rounded-xl border border-outline-variant/15 text-xs">
+                          <span className="text-[10px] font-bold text-outline uppercase block mb-1">Clinical Progress Notes</span>
+                          <p className="text-on-surface-variant whitespace-pre-wrap leading-relaxed">{con.notes}</p>
+                        </div>
+                      )}
+                    </div>
+
+                    {linkedRx.length > 0 && (
+                      <div className="space-y-2">
+                        <h5 className="text-xs font-bold text-outline uppercase tracking-wider flex items-center gap-1.5">
+                          <Pill size={14} className="text-secondary" /> Linked Prescriptions ({linkedRx.length})
+                        </h5>
+                        {linkedRx.map((rx) => (
+                          <button
+                            key={rx.prescriptionId || rx._id}
+                            type="button"
+                            onClick={() => setSelectedRecord({ type: 'prescription', data: rx })}
+                            className="cursor-pointer w-full text-left p-3.5 bg-white hover:border-primary/50 border border-outline-variant/20 rounded-xl flex items-center justify-between transition"
+                          >
+                            <div>
+                              <span className="text-xs font-mono font-bold text-secondary">{rx.prescriptionId}</span>
+                              <p className="text-xs text-on-surface font-semibold mt-0.5">
+                                {(rx.drugs || []).map((d) => d.name).join(', ') || 'Medications'}
+                              </p>
+                            </div>
+                            <span className="text-xs font-bold text-primary flex items-center gap-1">
+                              View Rx <ChevronRight size={14} />
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {linkedLabs.length > 0 && (
+                      <div className="space-y-2">
+                        <h5 className="text-xs font-bold text-outline uppercase tracking-wider flex items-center gap-1.5">
+                          <FlaskConical size={14} className="text-primary" /> Linked Diagnostic Labs ({linkedLabs.length})
+                        </h5>
+                        {linkedLabs.map((lab) => (
+                          <button
+                            key={lab.orderId || lab._id}
+                            type="button"
+                            onClick={() => setSelectedRecord({ type: 'lab', data: lab })}
+                            className="cursor-pointer w-full text-left p-3.5 bg-white hover:border-primary/50 border border-outline-variant/20 rounded-xl flex items-center justify-between transition"
+                          >
+                            <div>
+                              <span className="text-xs font-mono font-bold text-primary">{lab.orderId}</span>
+                              <p className="text-xs text-on-surface font-semibold mt-0.5">{lab.testName}</p>
+                            </div>
+                            <span className="text-xs font-bold text-primary flex items-center gap-1">
+                              {lab.status} <ChevronRight size={14} />
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* DETAIL: APPOINTMENT */}
+              {selectedRecord.type === 'appointment' && (() => {
+                const apt = selectedRecord.data;
+                return (
+                  <div className="p-5 bg-surface-container-low border border-outline-variant/20 rounded-2xl space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-outline-variant/15">
+                      <div>
+                        <span className="text-xs font-mono font-bold text-secondary bg-secondary-container px-2.5 py-0.5 rounded-md">
+                          {apt.appointmentId || 'APPOINTMENT'}
+                        </span>
+                        <h4 className="text-base font-bold text-on-surface mt-1.5">
+                          {apt.department || 'Outpatient Consultation'} — {apt.type || 'Scheduled Visit'}
+                        </h4>
+                        <p className="text-xs text-outline">
+                          Doctor: <strong className="text-on-surface">{apt.doctorName || apt.doctor || 'Physician'}</strong>
+                        </p>
+                      </div>
+                      <span className="text-xs font-bold px-3 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant self-start sm:self-auto">
+                        {apt.status || 'Scheduled'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="p-3 bg-white rounded-xl border border-outline-variant/15">
+                        <span className="text-[10px] font-bold text-outline uppercase block">Visit Date</span>
+                        <strong className="text-on-surface">{apt.date || 'N/A'}</strong>
+                      </div>
+                      <div className="p-3 bg-white rounded-xl border border-outline-variant/15">
+                        <span className="text-[10px] font-bold text-outline uppercase block">Time Slot</span>
+                        <strong className="text-on-surface">{apt.time || 'N/A'}</strong>
+                      </div>
+                      <div className="p-3 bg-white rounded-xl border border-outline-variant/15">
+                        <span className="text-[10px] font-bold text-outline uppercase block">Consultation Fee</span>
+                        <strong className="text-on-surface">Rs. {(apt.fee || 1000).toLocaleString()}</strong>
+                      </div>
+                    </div>
+
+                    {(apt.reason || apt.notes) && (
+                      <div className="p-3.5 bg-white rounded-xl border border-outline-variant/15 text-xs">
+                        <span className="text-[10px] font-bold text-outline uppercase block mb-1">Reason / Notes</span>
+                        <p className="text-on-surface-variant">{apt.reason || apt.notes}</p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* DETAIL: PRESCRIPTION */}
+              {selectedRecord.type === 'prescription' && (() => {
+                const rx = selectedRecord.data;
+                return (
+                  <div className="p-5 bg-surface-container-low border border-outline-variant/20 rounded-2xl space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-outline-variant/15">
+                      <div>
+                        <span className="text-xs font-mono font-bold text-secondary bg-secondary-container px-2.5 py-0.5 rounded-md">
+                          {rx.prescriptionId}
+                        </span>
+                        <h4 className="text-base font-bold text-on-surface mt-1.5">
+                          Prescription Order ({(rx.drugs || []).length} Medications)
+                        </h4>
+                        <p className="text-xs text-outline">
+                          Prescribed by <strong className="text-on-surface">{rx.doctorName || 'Doctor'}</strong> on {rx.date || 'N/A'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-secondary-container text-on-secondary-container">
+                          {rx.status || 'Pending'}
+                        </span>
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-surface-container-high text-on-surface">
+                          {rx.paymentStatus || 'Unpaid'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {(rx.drugs || []).map((drug, idx) => (
+                        <div
+                          key={idx}
+                          className="p-3.5 bg-white rounded-xl border border-outline-variant/15 text-xs flex justify-between items-start gap-3"
+                        >
+                          <div className="space-y-0.5">
+                            <p className="font-bold text-on-surface text-sm">{drug.name}</p>
+                            <p className="text-outline">
+                              Dosage: <strong className="text-primary">{drug.dosage}</strong> • Frequency: <strong>{drug.frequency}</strong> • Duration: <strong>{drug.duration}</strong>
+                            </p>
+                            {drug.instruction && (
+                              <p className="text-outline italic">Instruction: {drug.instruction}</p>
+                            )}
+                          </div>
+                          <span className="px-2.5 py-1 rounded-lg bg-surface-container font-bold text-on-surface shrink-0">
+                            Qty: {drug.qtyNeeded || 10}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {(rx.notes || rx.generalInstructions) && (
+                      <div className="p-3.5 bg-white rounded-xl border border-outline-variant/15 text-xs">
+                        <span className="text-[10px] font-bold text-outline uppercase block mb-1">Doctor Instructions</span>
+                        <p className="text-on-surface-variant">{rx.notes || rx.generalInstructions}</p>
+                      </div>
+                    )}
+
+                    {rx.dispensedBy && (
+                      <p className="text-xs text-outline">
+                        Dispensed by <strong className="text-on-surface">{rx.dispensedBy}</strong>
+                        {rx.dispensedAt ? ` on ${new Date(rx.dispensedAt).toLocaleString()}` : ''}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* DETAIL: DIAGNOSTIC LAB */}
+              {selectedRecord.type === 'lab' && (() => {
+                const lab = selectedRecord.data;
+                const metricsEntries = lab.resultMetrics && typeof lab.resultMetrics === 'object'
+                  ? Object.entries(lab.resultMetrics).filter(([, v]) => v !== '' && v !== null && v !== undefined)
+                  : [];
+                const findingsText = lab.findings || lab.resultNotes;
+
+                return (
+                  <div className="p-5 bg-surface-container-low border border-outline-variant/20 rounded-2xl space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-outline-variant/15">
+                      <div>
+                        <span className="text-xs font-mono font-bold text-primary bg-primary-fixed px-2.5 py-0.5 rounded-md">
+                          {lab.orderId}
+                        </span>
+                        <h4 className="text-base font-bold text-on-surface mt-1.5">{lab.testName}</h4>
+                        <p className="text-xs text-outline">
+                          Ordered by <strong className="text-on-surface">{lab.doctorName || 'Doctor'}</strong> • Priority: <strong className="text-error">{lab.priority || 'Routine'}</strong>
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-xs font-bold px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container inline-block">
+                          {lab.status}
+                        </span>
+                        <p className="text-xs text-outline mt-1">
+                          {lab.date || (lab.createdAt ? new Date(lab.createdAt).toLocaleDateString() : '')}
+                        </p>
+                      </div>
+                    </div>
+
+                    {lab.criticalAlert && (
+                      <div className="p-3 rounded-xl bg-error-container text-on-error-container text-xs font-bold flex items-center gap-2">
+                        <ShieldAlert size={16} className="shrink-0" />
+                        <span>CRITICAL CLINICAL ALERT FLAGGED BY LABORATORY</span>
+                      </div>
+                    )}
+
+                    {metricsEntries.length > 0 && (
+                      <div className="bg-white rounded-xl border border-outline-variant/15 overflow-hidden">
+                        <div className="px-3.5 py-2 bg-surface-container/40 border-b border-outline-variant/10 text-[10px] font-bold text-outline uppercase">
+                          Measured Laboratory Parameters
+                        </div>
+                        <div className="divide-y divide-outline-variant/10">
+                          {metricsEntries.map(([k, v]) => (
+                            <div key={k} className="px-3.5 py-2 flex justify-between text-xs">
+                              <span className="font-semibold text-outline uppercase">{k}</span>
+                              <span className="font-bold text-on-surface font-mono">{String(v)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="p-3.5 bg-white rounded-xl border border-outline-variant/15 text-xs">
+                      <span className="text-[10px] font-bold text-primary uppercase block mb-1">
+                        Laboratory Findings &amp; Pathologist Impression
+                      </span>
+                      <p className="text-on-surface-variant whitespace-pre-wrap leading-relaxed">
+                        {findingsText || 'Results not yet released by laboratory.'}
+                      </p>
+                    </div>
+
+                    {lab.processedBy && (
+                      <p className="text-xs text-outline">
+                        Processed by <strong className="text-on-surface">{lab.processedBy}</strong>
+                        {lab.completedAt ? ` • Released ${new Date(lab.completedAt).toLocaleString()}` : ''}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* DETAIL: IPD ADMISSION */}
+              {selectedRecord.type === 'admission' && (() => {
+                const adm = selectedRecord.data;
+                return (
+                  <div className="p-5 bg-surface-container-low border border-outline-variant/20 rounded-2xl space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-outline-variant/15">
+                      <div>
+                        <span className="text-xs font-mono font-bold text-secondary bg-secondary-container px-2.5 py-0.5 rounded-md">
+                          {adm.admissionId}
+                        </span>
+                        <h4 className="text-base font-bold text-on-surface mt-1.5">
+                          {adm.ward} — Bed {adm.bedNumber}
+                        </h4>
+                        <p className="text-xs text-outline">
+                          Attending Physician: <strong className="text-on-surface">{adm.doctorName || adm.attendingDoctor || 'Physician'}</strong>
+                        </p>
+                      </div>
+                      <span className="text-xs font-bold px-3 py-1 rounded-full bg-secondary text-on-secondary self-start sm:self-auto">
+                        {adm.status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 bg-white rounded-xl border border-outline-variant/15">
+                        <span className="text-[10px] font-bold text-outline uppercase block">Admission Date</span>
+                        <strong className="text-on-surface">{adm.admissionDate}</strong>
+                      </div>
+                      <div className="p-3 bg-white rounded-xl border border-outline-variant/15">
+                        <span className="text-[10px] font-bold text-outline uppercase block">Discharge Date</span>
+                        <strong className="text-on-surface">{adm.dischargeDate || 'Currently Inpatient'}</strong>
+                      </div>
+                      <div className="sm:col-span-2 p-3 bg-white rounded-xl border border-outline-variant/15">
+                        <span className="text-[10px] font-bold text-outline uppercase block">Admitting Diagnosis</span>
+                        <strong className="text-on-surface">{adm.admittingDiagnosis || 'N/A'}</strong>
+                      </div>
+                    </div>
+
+                    {adm.dischargeSummary && (
+                      <div className="p-3.5 bg-white rounded-xl border border-outline-variant/15 text-xs">
+                        <span className="text-[10px] font-bold text-outline uppercase block mb-1">Discharge Summary</span>
+                        <p className="text-on-surface-variant whitespace-pre-wrap">{adm.dischargeSummary}</p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           ) : (
             <>
@@ -369,60 +753,92 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
                     <span className="text-xs text-outline">Sorted newest first</span>
                   </div>
 
-                  {consultations.length > 0 ? (
+                  {unifiedVisits.length > 0 ? (
                     <div className="space-y-4">
-                      {consultations.map((con) => (
-                        <div
-                          key={con.consultationId || con._id}
-                          className="p-4 bg-surface-container-low border border-outline-variant/20 rounded-2xl clinical-shadow space-y-2"
-                        >
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2 border-b border-outline-variant/10">
-                            <div>
-                              <span className="text-xs font-mono font-bold text-primary bg-primary-fixed px-2 py-0.5 rounded-md">
-                                {con.consultationId}
+                      {unifiedVisits.map((visit) => {
+                        if (visit.kind === 'consultation') {
+                          const con = visit.data;
+                          return (
+                            <div
+                              key={visit.id}
+                              onClick={() => setSelectedRecord({ type: 'consultation', data: con })}
+                              className="cursor-pointer p-4 bg-surface-container-low hover:border-primary/50 hover:shadow-md border border-outline-variant/20 rounded-2xl clinical-shadow space-y-2 transition-all group"
+                            >
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2 border-b border-outline-variant/10">
+                                <div className="flex items-center flex-wrap gap-2">
+                                  <span className="text-xs font-mono font-bold text-primary bg-primary-fixed px-2 py-0.5 rounded-md">
+                                    {con.consultationId}
+                                  </span>
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container">
+                                    Consultation
+                                  </span>
+                                  <span className="text-xs text-outline font-semibold">
+                                    Attending: <strong className="text-on-surface">{con.doctorName || 'Doctor'}</strong>
+                                  </span>
+                                </div>
+                                <span className="text-xs text-outline font-semibold flex items-center gap-1">
+                                  <Calendar size={13} /> {visit.dateLabel}
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                                <div>
+                                  <span className="text-[11px] font-bold text-outline uppercase block">Chief Symptoms / Reason</span>
+                                  <p className="text-body-sm text-on-surface mt-0.5">{con.symptoms || 'Routine checkup'}</p>
+                                </div>
+                                <div>
+                                  <span className="text-[11px] font-bold text-outline uppercase block">Assessment / Diagnosis</span>
+                                  <p className="text-body-sm font-bold text-primary mt-0.5">{con.diagnosis}</p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-end text-xs font-bold text-primary pt-1 group-hover:underline">
+                                View Full Consultation Details <ChevronRight size={14} />
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        const apt = visit.data;
+                        return (
+                          <div
+                            key={visit.id}
+                            onClick={() => setSelectedRecord({ type: 'appointment', data: apt })}
+                            className="cursor-pointer p-4 bg-surface-container-low hover:border-primary/50 hover:shadow-md border border-outline-variant/20 rounded-2xl clinical-shadow space-y-2 transition-all group"
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pb-2 border-b border-outline-variant/10">
+                              <div className="flex items-center flex-wrap gap-2">
+                                <span className="text-xs font-mono font-bold text-secondary bg-secondary-container px-2 py-0.5 rounded-md">
+                                  {apt.appointmentId || 'APT'}
+                                </span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant">
+                                  Appointment • {apt.status || 'Scheduled'}
+                                </span>
+                                <span className="text-xs text-outline font-semibold">
+                                  Doctor: <strong className="text-on-surface">{apt.doctorName || apt.doctor || 'Doctor'}</strong>
+                                </span>
+                              </div>
+                              <span className="text-xs text-outline font-semibold flex items-center gap-1">
+                                <Calendar size={13} /> {visit.dateLabel} {apt.time ? `• ${apt.time}` : ''}
                               </span>
-                              <span className="text-xs text-outline font-semibold ml-2">
-                                Attending: <strong className="text-on-surface">{con.doctorName || 'Doctor'}</strong>
+                            </div>
+
+                            <div className="flex items-center justify-between pt-1">
+                              <p className="text-body-sm text-on-surface">
+                                {apt.department || 'Outpatient Clinic'} — {apt.reason || apt.type || 'Scheduled Visit'}
+                              </p>
+                              <span className="text-xs font-bold text-primary flex items-center gap-0.5 group-hover:underline shrink-0">
+                                Details <ChevronRight size={14} />
                               </span>
                             </div>
-                            <span className="text-xs text-outline font-semibold flex items-center gap-1">
-                              <Calendar size={13} /> {con.date || (con.createdAt ? new Date(con.createdAt).toLocaleDateString() : 'N/A')}
-                            </span>
                           </div>
-
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                            <div>
-                              <span className="text-[11px] font-bold text-outline uppercase block">Chief Symptoms / Reason</span>
-                              <p className="text-body-sm text-on-surface mt-0.5">{con.symptoms || 'Routine checkup'}</p>
-                            </div>
-                            <div>
-                              <span className="text-[11px] font-bold text-outline uppercase block">Assessment / Diagnosis</span>
-                              <p className="text-body-sm font-bold text-primary mt-0.5">{con.diagnosis}</p>
-                            </div>
-                          </div>
-
-                          {con.notes && (
-                            <div className="p-3 bg-surface-container/30 rounded-xl border border-outline-variant/10 text-xs text-on-surface-variant">
-                              <span className="font-bold text-outline block mb-0.5 uppercase text-[10px]">Clinical Progress Note:</span>
-                              {con.notes}
-                            </div>
-                          )}
-
-                          {con.vitals && (
-                            <div className="flex flex-wrap gap-3 pt-1 text-xs text-outline">
-                              <span>BP: <strong className="text-on-surface">{con.vitals.bp || '120/80'}</strong></span>
-                              <span>Pulse: <strong className="text-on-surface">{con.vitals.pulse || '72'}</strong></span>
-                              <span>Temp: <strong className="text-on-surface">{con.vitals.temp || '98.6°F'}</strong></span>
-                              {con.vitals.spO2 && <span>SpO2: <strong className="text-on-surface">{con.vitals.spO2}</strong></span>}
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="py-16 text-center text-outline">
                       <Stethoscope size={36} className="mx-auto mb-2 text-outline-variant" />
-                      <p className="text-body-sm">No documented consultations for this patient.</p>
+                      <p className="text-body-sm">No documented visits or appointments for this patient.</p>
                     </div>
                   )}
                 </div>
@@ -442,7 +858,8 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
                       {consultations.filter(c => c.diagnosis).map((con, idx) => (
                         <div
                           key={con.consultationId || idx}
-                          className="p-4 bg-surface-container-low border border-outline-variant/20 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          onClick={() => setSelectedRecord({ type: 'diagnosis', data: con })}
+                          className="cursor-pointer p-4 bg-surface-container-low hover:border-primary/50 hover:shadow-md border border-outline-variant/20 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all group"
                         >
                           <div className="space-y-1">
                             <span className="text-[11px] font-mono font-bold text-primary bg-primary-fixed px-2 py-0.5 rounded-md">
@@ -453,8 +870,8 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
                               Diagnosed by {con.doctorName || 'Physician'} on {con.date || (con.createdAt ? new Date(con.createdAt).toLocaleDateString() : 'N/A')}
                             </p>
                           </div>
-                          <span className="text-xs font-bold text-secondary bg-secondary-container px-3 py-1 rounded-xl self-start sm:self-auto">
-                            Clinical Record
+                          <span className="text-xs font-bold text-primary bg-primary-fixed/50 px-3 py-1 rounded-xl self-start sm:self-auto flex items-center gap-1 group-hover:bg-primary group-hover:text-on-primary transition-colors">
+                            View Details <ChevronRight size={14} />
                           </span>
                         </div>
                       ))}
@@ -483,7 +900,8 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
                       {prescriptions.map((rx) => (
                         <div
                           key={rx.prescriptionId || rx._id}
-                          className="p-4 bg-surface-container-low border border-outline-variant/20 rounded-2xl clinical-shadow space-y-3"
+                          onClick={() => setSelectedRecord({ type: 'prescription', data: rx })}
+                          className="cursor-pointer p-4 bg-surface-container-low hover:border-primary/50 hover:shadow-md border border-outline-variant/20 rounded-2xl clinical-shadow space-y-3 transition-all group"
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-outline-variant/10">
                             <div>
@@ -562,10 +980,13 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
 
                   {labOrders.length > 0 ? (
                     <div className="space-y-3">
-                      {labOrders.map((lab) => (
+                      {labOrders.map((lab) => {
+                        const findingsText = lab.findings || lab.resultNotes;
+                        return (
                         <div
                           key={lab.orderId || lab._id}
-                          className="p-4 bg-surface-container-low border border-outline-variant/20 rounded-2xl clinical-shadow space-y-2"
+                          onClick={() => setSelectedRecord({ type: 'lab', data: lab })}
+                          className="cursor-pointer p-4 bg-surface-container-low hover:border-primary/50 hover:shadow-md border border-outline-variant/20 rounded-2xl clinical-shadow space-y-2 transition-all group"
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div>
@@ -591,14 +1012,19 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
                             </div>
                           </div>
 
-                          {lab.resultNotes && (
+                          {findingsText && (
                             <div className="p-3 bg-white rounded-xl border border-outline-variant/15 text-xs text-on-surface-variant">
                               <span className="font-bold text-primary block mb-0.5">Laboratory Findings / Test Outcome:</span>
-                              <p>{lab.resultNotes}</p>
+                              <p className="line-clamp-2">{findingsText}</p>
                             </div>
                           )}
+
+                          <div className="flex items-center justify-end text-xs font-bold text-primary pt-1 group-hover:underline">
+                            View Full Lab Report <ChevronRight size={14} />
+                          </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="py-16 text-center text-outline">
@@ -623,7 +1049,8 @@ export default function PatientEHRModal({ patientId, isOpen, onClose, initialTab
                       {allAdmissions.map((adm) => (
                         <div
                           key={adm.admissionId || adm._id}
-                          className="p-4 bg-surface-container-low border border-outline-variant/20 rounded-2xl clinical-shadow space-y-2"
+                          onClick={() => setSelectedRecord({ type: 'admission', data: adm })}
+                          className="cursor-pointer p-4 bg-surface-container-low hover:border-primary/50 hover:shadow-md border border-outline-variant/20 rounded-2xl clinical-shadow space-y-2 transition-all group"
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div>

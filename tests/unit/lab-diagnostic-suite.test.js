@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import DiagnosticTest, { DEFAULT_DIAGNOSTIC_CATALOG } from '@/models/DiagnosticTest';
 import LabInvoice from '@/models/LabInvoice';
 import LabOrder from '@/models/LabOrder';
+import { resolveLabOrderFee } from '@/lib/labCatalogUtils';
 
 describe('Diagnostic Suite & Laboratory Billing Verification', () => {
   describe('DiagnosticTest Model & Default Catalog', () => {
@@ -184,6 +185,12 @@ describe('Diagnostic Suite & Laboratory Billing Verification', () => {
       expect(isPriceVisible(settingsEnabled)).toBe(true);
       expect(isPriceVisible(settingsDisabled)).toBe(false);
       expect(isPriceVisible(settingsDefault)).toBe(true);
+    });
+
+    it('resolves lab order fees via shared resolveLabOrderFee helper', () => {
+      expect(resolveLabOrderFee('Complete Blood Count (CBC) with ESR', DEFAULT_DIAGNOSTIC_CATALOG)).toBe(950);
+      expect(resolveLabOrderFee('T-LIP', DEFAULT_DIAGNOSTIC_CATALOG)).toBe(1800);
+      expect(resolveLabOrderFee('Unlisted Rare Assay', DEFAULT_DIAGNOSTIC_CATALOG)).toBe(800);
     });
   });
 });
