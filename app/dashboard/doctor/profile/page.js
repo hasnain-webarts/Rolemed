@@ -43,7 +43,7 @@ export default function DoctorProfile() {
   // Official Institutional parameters (Managed by Hospital IT / Administration)
   const [institutionalData, setInstitutionalData] = useState({
     employeeId: "EMP-DOC-001",
-    hospitalEmail: "sarah.johnson@rolemed.org",
+    hospitalEmail: "doctor@rolemed.org",
     clinicalPhone: "0519876543 (Ext. 401)",
     room: "Room 304 (Outpatient Cardiology Wing)",
     specialty: "Cardiology & Clinical Operations",
@@ -220,12 +220,16 @@ export default function DoctorProfile() {
           {/* Card Overview */}
           <div className="col-span-12 lg:col-span-4 glass-card p-margin rounded-[24px] clinical-shadow flex flex-col items-center text-center space-y-md border border-outline-variant/20 self-start">
             <div className="relative">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                alt="Doctor Profile Big"
-                className="w-32 h-32 rounded-full object-cover border-4 border-primary-fixed clinical-shadow"
-                src="https://lh3.googleusercontent.com/aida-public/AB6AXuBtZDZ50_7mbUAunWgG5wv27gcQnAx1WXclAcGWY-MyUNnJSy2o888KxeCtlKSMNykpc0d7RYpSTLw7uFLAYLvEgvvkrrflFG7D6untiKRdi4d9El4xKPEN6hVyc8htETwm_8hTzDNzQhy0xkYuJXcx6n0gq0A96vd1NBBjCA2xiwbY-ADg0hmV7YL9wdoJYalQxcmuQVKslrNlhK37oQxC6-7rHUyaEeFNfGjyepSYDmtt-fRAinecd6p-bOqaJfuHsR5R1Vo98G0G"
-              />
+              <div className="w-32 h-32 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-3xl border-4 border-primary-fixed clinical-shadow">
+                {name
+                  .replace(/^Dr\.\s*/i, "")
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((w) => w[0])
+                  .join("")
+                  .toUpperCase() || "DR"}
+              </div>
               <div className="absolute bottom-1 right-1 p-2 bg-secondary text-on-secondary rounded-full clinical-shadow">
                 <Stethoscope size={16} />
               </div>

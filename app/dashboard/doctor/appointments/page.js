@@ -265,8 +265,7 @@ export default function Appointments() {
               <option value="Dr. Ayesha Siddiqui">Dr. Ayesha Siddiqui</option>
               <option value="Dr. Asim Raza">Dr. Asim Raza</option>
               <option value="Dr. Tariq Mahmood">Dr. Tariq Mahmood</option>
-              <option value="Dr. Sarah Johnson">Dr. Sarah Johnson</option>
-              <option value="Dr. Robert Chen">Dr. Robert Chen</option>
+              <option value="Dr. Kamran Qureshi">Dr. Kamran Qureshi</option>
             </select>
 
             <div className="relative w-full sm:w-72">

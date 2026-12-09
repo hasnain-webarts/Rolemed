@@ -32,6 +32,13 @@ import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
 import DepartmentBillingGate from '@/components/DepartmentBillingGate';
 import PatientDossierPrintModal from '@/components/PatientDossierPrintModal';
+import {
+  matchDiagnosticTest,
+  getSiblingLabOrders,
+  groupLabOrdersByBatch,
+  invoiceMatchesOrder,
+  formatReferringDoctor,
+} from '@/lib/labCatalogUtils';
 
 // Fallback Standard Diagnostic Catalog in PKR
 const FALLBACK_LAB_CATALOG = [
@@ -49,11 +56,29 @@ const FALLBACK_LAB_CATALOG = [
   { testCode: 'T-DENGUE', testName: 'Dengue NS1 Antigen & Serology', category: 'Microbiology', price: 1800 },
 ];
 
+function buildSelectedTestsForOrders(targetOrders, catalogList) {
+  return (targetOrders || []).map((ord) => {
+    const matched = matchDiagnosticTest(ord.testName, catalogList);
+    if (matched) {
+      return { ...matched, linkedOrderId: ord.orderId };
+    }
+    return {
+      testCode: 'T-REQ',
+      testName: ord.testName || 'Diagnostic Investigation',
+      category: 'Diagnostic Order',
+      price: 1000,
+      linkedOrderId: ord.orderId,
+    };
+  });
+}
+
 function LabBillingInner() {
   const { data: session } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryOrderId = searchParams.get('orderId');
+  const queryOrderIds = searchParams.get('orderIds');
+  const queryConsultationId = searchParams.get('consultationId');
   const queryPatientId = searchParams.get('patientId');
 
   // Data states
@@ -78,10 +103,13 @@ function LabBillingInner() {
 
   // Auto-Import & Form States
   const [selectedOrderId, setSelectedOrderId] = useState('');
+  const [selectedOrderIds, setSelectedOrderIds] = useState([]);
+  const [selectedConsultationId, setSelectedConsultationId] = useState('');
   const [orderSearch, setOrderSearch] = useState('');
   const [isOrderDropdownOpen, setIsOrderDropdownOpen] = useState(false);
   const [orderImportWarning, setOrderImportWarning] = useState(null); // { type: 'in-progress'|'completed', order }
   const orderDropdownRef = useRef(null);
+  const lastAppliedQueryRef = useRef('');
 
   // Patient Selection
   const [patientSearch, setPatientSearch] = useState('');
@@ -89,6 +117,11 @@ function LabBillingInner() {
   const [selectedPatient, setSelectedPatient] = useState(null);
   const [isWalkIn, setIsWalkIn] = useState(false);
   const [walkInName, setWalkInName] = useState('');
+  const [walkInPhone, setWalkInPhone] = useState('');
+  const [walkInEmail, setWalkInEmail] = useState('');
+  const [walkInAge, setWalkInAge] = useState('');
+  const [walkInGender, setWalkInGender] = useState('');
+  const [walkInCnic, setWalkInCnic] = useState('');
   const patientDropdownRef = useRef(null);
 
   // Diagnostic Test Selection
@@ -178,62 +211,87 @@ function LabBillingInner() {
     };
   }, [refreshKey]);
 
-  // Handle URL Query Params (?orderId=...&patientId=...)
+  // Handle URL Query Params (?orderIds=...&consultationId=...&orderId=...&patientId=...)
   useEffect(() => {
-    if (!queryOrderId && !queryPatientId) return;
+    const queryKey = `${queryOrderId || ''}|${queryOrderIds || ''}|${queryConsultationId || ''}|${queryPatientId || ''}`;
+    if (!queryOrderId && !queryOrderIds && !queryConsultationId && !queryPatientId) {
+      lastAppliedQueryRef.current = '';
+      return;
+    }
+    if (lastAppliedQueryRef.current === queryKey) return;
     if (labOrders.length === 0 && patients.length === 0) return;
 
     const timer = setTimeout(() => {
-      if (queryOrderId) {
+      lastAppliedQueryRef.current = queryKey;
+      let targetOrders = [];
+
+      if (queryOrderIds) {
+        const requestedIds = queryOrderIds
+          .split(',')
+          .map((id) => id.trim().toUpperCase())
+          .filter(Boolean);
+        targetOrders = labOrders.filter((o) =>
+          requestedIds.includes((o.orderId || o._id || '').toString().toUpperCase())
+        );
+      } else if (queryConsultationId) {
+        const conUpper = queryConsultationId.trim().toUpperCase();
+        const patUpper = (queryPatientId || '').trim().toUpperCase();
+        const conOrders = labOrders.filter(
+          (o) =>
+            (o.consultationId || '').trim().toUpperCase() === conUpper &&
+            (!patUpper || (o.patientId || '').trim().toUpperCase() === patUpper)
+        );
+        const unbilled = conOrders.filter(
+          (o) => o.billingStatus !== 'Paid' && o.status !== 'Cancelled' && o.status !== 'Specimen Rejected'
+        );
+        targetOrders = unbilled.length > 0 ? unbilled : conOrders;
+      } else if (queryOrderId) {
         const ord = labOrders.find(
           (o) => (o.orderId || o._id || '').toString().toUpperCase() === queryOrderId.toUpperCase()
         );
         if (ord) {
-          setSelectedOrderId(ord.orderId);
-          // Find matched patient
-          const p = patients.find(
-            (pat) => (pat.patientId || '').toUpperCase() === (ord.patientId || '').toUpperCase()
-          );
-          if (p) {
-            setSelectedPatient(p);
-            setIsWalkIn(false);
-          } else {
-            setSelectedPatient(null);
-            setIsWalkIn(true);
-            setWalkInName(ord.patientName || 'Patient');
-          }
+          targetOrders = getSiblingLabOrders(ord, labOrders, {
+            unbilledOnly: ord.billingStatus !== 'Paid',
+          });
+        }
+      }
 
-          // Match test from catalog
-          const matched = catalog.find(
-            (t) =>
-              t.testName.toLowerCase().includes((ord.testName || '').toLowerCase()) ||
-              (ord.testName || '').toLowerCase().includes(t.testName.toLowerCase())
-          );
+      if (targetOrders.length > 0) {
+        targetOrders = [...targetOrders].sort((a, b) => (a.orderId || '').localeCompare(b.orderId || ''));
+        const anchor = targetOrders[0];
+        const ids = targetOrders.map((o) => o.orderId).filter(Boolean);
 
-          if (matched) {
-            setSelectedTests([matched]);
-          } else {
-            setSelectedTests([
-              {
-                testCode: 'T-REQ',
-                testName: ord.testName || 'Diagnostic Investigation',
-                category: 'Diagnostic Order',
-                price: 1000,
-              },
-            ]);
-          }
+        setSelectedOrderIds(ids);
+        setSelectedOrderId(ids[0] || '');
+        setSelectedConsultationId(anchor.consultationId || queryConsultationId || '');
 
-          // Check if invoice already exists for this order
-          const existingInv = invoices.find(
-            (inv) => (inv.orderId || '').toUpperCase() === ord.orderId.toUpperCase()
+        // Find matched patient
+        const p = patients.find(
+          (pat) => (pat.patientId || '').toUpperCase() === (anchor.patientId || '').toUpperCase()
+        );
+        if (p) {
+          setSelectedPatient(p);
+          setIsWalkIn(false);
+        } else {
+          setSelectedPatient(null);
+          setIsWalkIn(true);
+          setWalkInName(anchor.patientName || 'Patient');
+        }
+
+        setSelectedTests(buildSelectedTestsForOrders(targetOrders, catalog));
+
+        // Check if invoice already exists for any linked order
+        const existingInv = invoices.find((inv) => ids.some((id) => invoiceMatchesOrder(inv, id)));
+        const orderRefLabel = ids.join(', ');
+        const conPrefix = anchor.consultationId ? `${anchor.consultationId} • ` : '';
+        if (existingInv) {
+          setCustomDiscount(existingInv.discount || 0);
+          setAdvancePayment(existingInv.advancePaid || existingInv.paidAmount || 0);
+          setNotes(`Settling invoice for ${conPrefix}${orderRefLabel} (Prior Inv: ${existingInv.invoiceId})`);
+        } else {
+          setNotes(
+            `${conPrefix}Order${ids.length > 1 ? 's' : ''} ${orderRefLabel} - Dr. ${anchor.doctorName || 'Consultant'}`
           );
-          if (existingInv) {
-            setCustomDiscount(existingInv.discount || 0);
-            setAdvancePayment(existingInv.advancePaid || existingInv.paidAmount || 0);
-            setNotes(`Settling invoice for ${ord.orderId} (Prior Inv: ${existingInv.invoiceId})`);
-          } else {
-            setNotes(`Order ${ord.orderId} - Dr. ${ord.doctorName || 'Consultant'}`);
-          }
         }
       } else if (queryPatientId) {
         const p = patients.find(
@@ -247,17 +305,20 @@ function LabBillingInner() {
     }, 0);
 
     return () => clearTimeout(timer);
-  }, [queryOrderId, queryPatientId, labOrders, patients, invoices, catalog]);
+  }, [queryOrderId, queryOrderIds, queryConsultationId, queryPatientId, labOrders, patients, invoices, catalog]);
 
-  // SMART AUTO-IMPORT: List ONLY New / Pending orders that have not been fully billed
+  // SMART AUTO-IMPORT: List ONLY New / Pending orders that have not been invoiced or paid
   const newOrdersToBill = useMemo(() => {
     return labOrders.filter((ord) => {
-      // Must be Pending and not fully Paid
       const isPending = ord.status === 'Pending';
-      const isNotBilled = ord.billingStatus !== 'Paid';
+      const isNotBilled =
+        ord.billingStatus !== 'Paid' &&
+        ord.billingStatus !== 'Waived' &&
+        !ord.invoiceId &&
+        !invoices.some((inv) => invoiceMatchesOrder(inv, ord.orderId));
       return isPending && isNotBilled;
     });
-  }, [labOrders]);
+  }, [labOrders, invoices]);
 
   // Filtered Orders for Combobox Search
   const filteredOrders = useMemo(() => {
@@ -299,12 +360,12 @@ function LabBillingInner() {
     });
   }, [catalog, catalogSearch]);
 
-  // Handle Selection of Doctor Order from dropdown
+  // Handle Selection of Doctor Order from dropdown (bundles sibling tests from same consultation)
   const handleSelectOrder = (ord) => {
     setOrderSearch('');
     setIsOrderDropdownOpen(false);
 
-    // Rule 6: If In Progress -> show warning and redirect option
+    // Warn if order is already In Progress so findings are completed before final billing
     if (ord.status === 'In Progress') {
       setOrderImportWarning({
         type: 'in-progress',
@@ -312,10 +373,12 @@ function LabBillingInner() {
         message: `Order ${ord.orderId} is currently In Progress / Under Analysis. Specimen has been collected. Please process findings in Test Requests before final billing.`,
       });
       setSelectedOrderId('');
+      setSelectedOrderIds([]);
+      setSelectedConsultationId('');
       return;
     }
 
-    // Rule 6: If Completed -> inform user
+    // Inform user if order is already Completed so they can settle from the Completed Tests Queue
     if (ord.status === 'Completed') {
       setOrderImportWarning({
         type: 'completed',
@@ -326,7 +389,14 @@ function LabBillingInner() {
       setOrderImportWarning(null);
     }
 
-    setSelectedOrderId(ord.orderId);
+    const bundle = getSiblingLabOrders(ord, labOrders, {
+      unbilledOnly: ord.billingStatus !== 'Paid',
+    });
+    const bundleIds = bundle.map((o) => o.orderId).filter(Boolean);
+
+    setSelectedOrderIds(bundleIds);
+    setSelectedOrderId(bundleIds[0] || ord.orderId);
+    setSelectedConsultationId(ord.consultationId || '');
 
     // Auto-match patient
     const matchedPatient = patients.find(
@@ -342,31 +412,19 @@ function LabBillingInner() {
       setWalkInName(ord.patientName || 'Walk-in Patient');
     }
 
-    // Match Test from catalog
-    const matchedTest = catalog.find(
-      (t) =>
-        t.testName.toLowerCase().includes((ord.testName || '').toLowerCase()) ||
-        (ord.testName || '').toLowerCase().includes(t.testName.toLowerCase())
-    );
+    setSelectedTests(buildSelectedTestsForOrders(bundle, catalog));
 
-    if (matchedTest) {
-      if (!selectedTests.some((t) => t.testCode === matchedTest.testCode)) {
-        setSelectedTests([matchedTest]);
-      }
+    const orderRefStr = bundleIds.join(', ') || ord.orderId;
+    const conPrefix = ord.consultationId ? `${ord.consultationId} • ` : '';
+    setNotes(`${conPrefix}Doctor Order${bundleIds.length > 1 ? 's' : ''}: ${orderRefStr} (Dr. ${ord.doctorName || 'Consultant'})`);
+
+    if (bundle.length > 1) {
+      setSuccessMsg(
+        `Auto-imported ${bundle.length} tests from ${ord.consultationId || ord.patientName} (${orderRefStr}) into one combined invoice!`
+      );
     } else {
-      const customTestObj = {
-        testCode: 'T-CUST',
-        testName: ord.testName || 'Diagnostic Investigation',
-        category: 'Diagnostic Order',
-        price: 1000,
-      };
-      if (!selectedTests.some((t) => t.testName === customTestObj.testName)) {
-        setSelectedTests([customTestObj]);
-      }
+      setSuccessMsg(`Auto-imported doctor order ${ord.orderId} for ${ord.patientName}!`);
     }
-
-    setNotes(`Doctor Order: ${ord.orderId} (Dr. ${ord.doctorName || 'Consultant'})`);
-    setSuccessMsg(`Auto-imported doctor order ${ord.orderId} for ${ord.patientName}!`);
     setTimeout(() => setSuccessMsg(''), 4000);
   };
 
@@ -374,6 +432,12 @@ function LabBillingInner() {
   const handleToggleTest = (test) => {
     const exists = selectedTests.some((t) => t.testCode === test.testCode && t.testName === test.testName);
     if (exists) {
+      const removed = selectedTests.find((t) => t.testCode === test.testCode && t.testName === test.testName);
+      if (removed?.linkedOrderId) {
+        const nextIds = selectedOrderIds.filter((id) => id !== removed.linkedOrderId);
+        setSelectedOrderIds(nextIds);
+        setSelectedOrderId(nextIds[0] || '');
+      }
       setSelectedTests((prev) =>
         prev.filter((t) => !(t.testCode === test.testCode && t.testName === test.testName))
       );
@@ -383,6 +447,12 @@ function LabBillingInner() {
   };
 
   const handleRemoveTest = (index) => {
+    const removed = selectedTests[index];
+    if (removed?.linkedOrderId) {
+      const nextIds = selectedOrderIds.filter((id) => id !== removed.linkedOrderId);
+      setSelectedOrderIds(nextIds);
+      setSelectedOrderId(nextIds[0] || '');
+    }
     setSelectedTests((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -394,12 +464,29 @@ function LabBillingInner() {
   const discountPKR = Math.max(0, parseFloat(customDiscount) || 0);
   const netPayablePKR = Math.max(0, Math.round((subtotalPKR - discountPKR) * 100) / 100);
   const advancePaidPKR = Math.max(0, parseFloat(advancePayment) || 0);
-  const balanceDuePKR = Math.max(0, Math.round((netPayablePKR - advancePaidPKR) * 100) / 100);
+  const balanceDuePKR =
+    paymentStatus === 'Paid' || paymentStatus === 'Waived'
+      ? 0
+      : Math.max(0, Math.round((netPayablePKR - advancePaidPKR) * 100) / 100);
+
+  const activeSelectedIds =
+    selectedOrderIds.length > 0 ? selectedOrderIds : selectedOrderId ? [selectedOrderId] : [];
+  const existingInvoiceForSelection =
+    activeSelectedIds.length > 0
+      ? invoices.find((inv) => activeSelectedIds.some((id) => invoiceMatchesOrder(inv, id))) || null
+      : null;
 
   // Submit Invoice to MongoDB
   const handleCreateInvoice = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+
+    if (existingInvoiceForSelection) {
+      setErrorMsg(
+        `Invoice ${existingInvoiceForSelection.invoiceId} already exists for the selected order(s) (Status: ${existingInvoiceForSelection.paymentStatus}). Please settle or view the existing invoice instead.`
+      );
+      return;
+    }
 
     const patientName = isWalkIn ? walkInName.trim() : selectedPatient?.name;
     const patientId = isWalkIn ? 'WALK-IN' : selectedPatient?.patientId || 'WALK-IN';
@@ -417,13 +504,24 @@ function LabBillingInner() {
 
     // Determine derived payment status and paid amount
     let derivedPaymentStatus = paymentStatus;
-    if (advancePaidPKR > 0 && advancePaidPKR < netPayablePKR) {
-      derivedPaymentStatus = 'Partially Paid';
-    } else if (advancePaidPKR >= netPayablePKR && netPayablePKR > 0) {
-      derivedPaymentStatus = 'Paid';
+    if (derivedPaymentStatus !== 'Waived' && derivedPaymentStatus !== 'Paid') {
+      if (advancePaidPKR > 0 && advancePaidPKR < netPayablePKR) {
+        derivedPaymentStatus = 'Partially Paid';
+      } else if (advancePaidPKR >= netPayablePKR && netPayablePKR > 0) {
+        derivedPaymentStatus = 'Paid';
+      }
     }
 
-    const paidAmount = derivedPaymentStatus === 'Paid' ? netPayablePKR : advancePaidPKR;
+    const paidAmount =
+      derivedPaymentStatus === 'Waived'
+        ? 0
+        : derivedPaymentStatus === 'Paid'
+          ? netPayablePKR
+          : Math.min(netPayablePKR, advancePaidPKR);
+    const effectiveBalanceDue =
+      derivedPaymentStatus === 'Waived' || derivedPaymentStatus === 'Paid'
+        ? 0
+        : Math.max(0, Math.round((netPayablePKR - paidAmount) * 100) / 100);
 
     setIsSubmitting(true);
     try {
@@ -431,12 +529,25 @@ function LabBillingInner() {
         patient: patientObjId,
         patientId,
         patientName,
-        orderId: selectedOrderId || '',
+        ...(isWalkIn
+          ? {
+              patientDetails: {
+                phone: walkInPhone.trim(),
+                email: walkInEmail.trim(),
+                ...(walkInAge !== '' ? { age: Number(walkInAge) } : {}),
+                gender: walkInGender,
+                cnic: walkInCnic.trim(),
+              },
+            }
+          : {}),
+        orderId: selectedOrderIds[0] || selectedOrderId || '',
+        orderIds: selectedOrderIds,
+        consultationId: selectedConsultationId || '',
         tests: selectedTests,
         discount: discountPKR,
-        advancePaid: advancePaidPKR,
+        advancePaid: paidAmount,
         paidAmount,
-        balanceDue: balanceDuePKR,
+        balanceDue: effectiveBalanceDue,
         paymentStatus: derivedPaymentStatus,
         paymentMethod,
         notes,
@@ -454,22 +565,40 @@ function LabBillingInner() {
         throw new Error(data.error || 'Failed to compile lab invoice');
       }
 
-      setSuccessMsg(`Invoice ${data.invoice.invoiceId} generated successfully! Collected: Rs. ${paidAmount.toLocaleString()}, Balance: Rs. ${balanceDuePKR.toLocaleString()}.`);
+      const queuedNote =
+        Array.isArray(data.createdOrderIds) && data.createdOrderIds.length > 0
+          ? ` Queued ${data.createdOrderIds.length} test request(s) (${data.createdOrderIds.join(', ')}) in Test Requests.`
+          : '';
+      setSuccessMsg(
+        `Invoice ${data.invoice.invoiceId} generated (${derivedPaymentStatus})! Collected: Rs. ${paidAmount.toLocaleString()}, Balance: Rs. ${effectiveBalanceDue.toLocaleString()}.${queuedNote}`
+      );
 
       // Reset Form
       setSelectedOrderId('');
+      setSelectedOrderIds([]);
+      setSelectedConsultationId('');
       setOrderSearch('');
       setOrderImportWarning(null);
       setSelectedPatient(null);
       setPatientSearch('');
       setIsWalkIn(false);
       setWalkInName('');
+      setWalkInPhone('');
+      setWalkInEmail('');
+      setWalkInAge('');
+      setWalkInGender('');
+      setWalkInCnic('');
       setSelectedTests([]);
       setCustomDiscount(0);
       setAdvancePayment(0);
       setPaymentStatus('Paid');
       setPaymentMethod('Cash');
       setNotes('');
+
+      if (queryOrderId || queryOrderIds || queryConsultationId || queryPatientId) {
+        lastAppliedQueryRef.current = '';
+        router.replace('/dashboard/lab-technician/billing', { scroll: false });
+      }
 
       // Refresh data
       setRefreshKey((k) => k + 1);
@@ -557,37 +686,50 @@ function LabBillingInner() {
     }
   };
 
-  // Completed Orders Queue (for Settlement & Printing cards)
+  // Completed Orders Queue grouped by consultation batch (for Settlement & Printing cards)
   const completedOrdersWithBilling = useMemo(() => {
     const completedOrders = labOrders.filter((o) => o.status === 'Completed');
-    return completedOrders.map((ord) => {
-      // Find matching invoice if any
-      const matchingInv = invoices.find(
-        (inv) =>
-          (inv.orderId && inv.orderId.toUpperCase() === ord.orderId.toUpperCase()) ||
-          (inv.patientId && inv.patientId.toUpperCase() === ord.patientId.toUpperCase() &&
-            inv.tests?.some((t) => t.testName?.toLowerCase().includes((ord.testName || '').toLowerCase())))
+    const grouped = groupLabOrdersByBatch(completedOrders);
+
+    return grouped.map((group) => {
+      const anchorOrder = group.orders[0];
+      const matchingInv = invoices.find((inv) =>
+        group.orders.some((o) => invoiceMatchesOrder(inv, o.orderId))
       );
 
+      const estimatedTotal = group.orders.reduce((sum, o) => {
+        const catMatch = matchDiagnosticTest(o.testName, catalog);
+        return sum + (catMatch?.price ? Number(catMatch.price) : 1000);
+      }, 0);
+
       let status = 'Unpaid';
-      let balanceDue = 1500; // standard estimate if no invoice
+      let balanceDue = estimatedTotal;
       let advancePaid = 0;
-      let totalAmount = 1500;
+      let totalAmount = estimatedTotal;
 
       if (matchingInv) {
         status = matchingInv.paymentStatus || 'Paid';
-        balanceDue = matchingInv.balanceDue !== undefined ? matchingInv.balanceDue : (status === 'Paid' ? 0 : matchingInv.totalAmount);
+        balanceDue =
+          matchingInv.balanceDue !== undefined
+            ? matchingInv.balanceDue
+            : status === 'Paid'
+            ? 0
+            : matchingInv.totalAmount;
         advancePaid = matchingInv.advancePaid || 0;
         totalAmount = matchingInv.totalAmount || 0;
-      } else if (ord.billingStatus === 'Paid') {
+      } else if (group.orders.every((o) => o.billingStatus === 'Paid')) {
         status = 'Paid';
         balanceDue = 0;
-      } else if (ord.billingStatus === 'Advance Paid') {
+      } else if (group.orders.some((o) => o.billingStatus === 'Advance Paid')) {
         status = 'Partially Paid';
       }
 
       return {
-        order: ord,
+        groupKey: group.groupKey,
+        orders: group.orders,
+        order: anchorOrder,
+        isBatch: group.isBatch,
+        consultationId: group.consultationId,
         invoice: matchingInv,
         status,
         balanceDue,
@@ -595,7 +737,7 @@ function LabBillingInner() {
         totalAmount,
       };
     });
-  }, [labOrders, invoices]);
+  }, [labOrders, invoices, catalog]);
 
   // Filtered Completed Queue
   const filteredCompletedQueue = useMemo(() => {
@@ -624,6 +766,8 @@ function LabBillingInner() {
       const pName = (inv.patientName || '').toLowerCase();
       const pId = (inv.patientId || '').toLowerCase();
       const ordId = (inv.orderId || '').toLowerCase();
+      const ordIdsStr = (inv.orderIds || []).join(' ').toLowerCase();
+      const conId = (inv.consultationId || '').toLowerCase();
       const testsStr = (inv.tests || []).map((t) => t.testName).join(' ').toLowerCase();
 
       return (
@@ -631,6 +775,8 @@ function LabBillingInner() {
         pName.includes(q) ||
         pId.includes(q) ||
         ordId.includes(q) ||
+        ordIdsStr.includes(q) ||
+        conId.includes(q) ||
         testsStr.includes(q)
       );
     });
@@ -814,18 +960,27 @@ function LabBillingInner() {
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredCompletedQueue.map(({ order, invoice, status, balanceDue, advancePaid, totalAmount }) => (
+                {filteredCompletedQueue.map(({ groupKey, orders: batchOrders, order, isBatch, consultationId, invoice, status, balanceDue, advancePaid, totalAmount }) => (
                   <div
-                    key={order.orderId || order._id}
+                    key={groupKey || order.orderId || order._id}
                     className="p-4 rounded-xl border border-outline-variant/20 bg-surface-container/20 hover:border-primary/40 transition-all flex flex-col justify-between space-y-3"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <span className="font-mono font-bold text-xs text-primary">{order.orderId}</span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono font-bold text-xs text-primary">
+                              {batchOrders.map((o) => o.orderId).join(', ')}
+                            </span>
+                            {isBatch && consultationId && (
+                              <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-mono font-bold text-[9px]">
+                                {consultationId} • {batchOrders.length} Tests
+                              </span>
+                            )}
+                          </div>
                           <h3 className="font-bold text-sm text-on-surface mt-0.5">{order.patientName}</h3>
                           <p className="text-[10px] text-outline">
-                            ID: {order.patientId} • Dr. {order.doctorName || 'Consultant'}
+                            ID: {order.patientId} • {formatReferringDoctor(order.doctorName)}
                           </p>
                         </div>
                         <span
@@ -842,10 +997,15 @@ function LabBillingInner() {
                       </div>
 
                       <div className="mt-2.5 p-2 bg-surface-container-lowest rounded-lg border border-outline-variant/10 text-xs space-y-1">
-                        <div className="flex justify-between">
-                          <span className="text-outline text-[11px]">Test:</span>
-                          <span className="font-semibold text-on-surface truncate max-w-[160px]">
-                            {order.testName}
+                        <div className="flex justify-between gap-2">
+                          <span className="text-outline text-[11px] shrink-0">
+                            {isBatch ? 'Tests:' : 'Test:'}
+                          </span>
+                          <span
+                            className="font-semibold text-on-surface truncate max-w-[190px] text-right"
+                            title={batchOrders.map((o) => o.testName).join(', ')}
+                          >
+                            {batchOrders.map((o) => o.testName).join(', ')}
                           </span>
                         </div>
                         {advancePaid > 0 && (
@@ -871,15 +1031,26 @@ function LabBillingInner() {
 
                     {/* Actions */}
                     <div className="pt-2 border-t border-outline-variant/10 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setDossierPatientId(order.patientId)}
-                        className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container font-bold text-[11px] transition-all flex items-center gap-1"
-                        title="Print official report / dossier"
-                      >
-                        <Printer className="w-3 h-3 text-primary" />
-                        <span>Print Report</span>
-                      </button>
+                      {order.patientId === 'WALK-IN' ? (
+                        <Link
+                          href="/dashboard/lab-technician/reports"
+                          className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container font-bold text-[11px] transition-all flex items-center gap-1"
+                          title="Open Completed Reports certificate to print"
+                        >
+                          <Printer className="w-3 h-3 text-primary" />
+                          <span>Print Report</span>
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDossierPatientId(order.patientId)}
+                          className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container font-bold text-[11px] transition-all flex items-center gap-1"
+                          title="Print official report / dossier"
+                        >
+                          <Printer className="w-3 h-3 text-primary" />
+                          <span>Print Report</span>
+                        </button>
+                      )}
 
                       {balanceDue > 0 ? (
                         invoice ? (
@@ -898,7 +1069,7 @@ function LabBillingInner() {
                             className="cursor-pointer px-3 py-1.5 rounded-lg bg-primary text-on-primary font-bold text-[11px] hover:opacity-90 transition-all flex items-center gap-1 shadow-xs"
                           >
                             <Receipt className="w-3 h-3" />
-                            <span>Create Bill</span>
+                            <span>{isBatch ? `Bill ${batchOrders.length} Tests` : 'Create Bill'}</span>
                           </button>
                         )
                       ) : (
@@ -947,8 +1118,15 @@ function LabBillingInner() {
                     onClick={() => setIsOrderDropdownOpen(!isOrderDropdownOpen)}
                     className="cursor-pointer w-full p-2.5 text-left border border-primary/30 rounded-xl text-xs bg-surface-container-lowest text-on-surface flex items-center justify-between focus:ring-2 focus:ring-primary/40 focus:outline-none"
                   >
-                    <span className={selectedOrderId ? 'font-semibold' : 'text-outline'}>
-                      {selectedOrderId
+                    <span className={selectedOrderIds.length > 0 || selectedOrderId ? 'font-semibold' : 'text-outline'}>
+                      {selectedOrderIds.length > 1
+                        ? (() => {
+                            const firstOrder = labOrders.find(
+                              (ord) => (ord.orderId || '').toUpperCase() === selectedOrderIds[0].toUpperCase()
+                            );
+                            return `${selectedOrderIds.join(', ')} — ${firstOrder?.patientName || ''} (${selectedOrderIds.length} tests${selectedConsultationId ? ` • ${selectedConsultationId}` : ''})`;
+                          })()
+                        : selectedOrderId
                         ? (() => {
                             const o = labOrders.find(
                               (ord) =>
@@ -1068,15 +1246,91 @@ function LabBillingInner() {
                 </div>
 
                 {isWalkIn ? (
-                  <div className="p-3 bg-surface-container/20 rounded-xl border border-outline-variant/10 space-y-2">
-                    <label className="block text-[11px] text-outline font-semibold">Walk-In Patient Name</label>
-                    <input
-                      type="text"
-                      value={walkInName}
-                      onChange={(e) => setWalkInName(e.target.value)}
-                      placeholder="e.g., Tariq Mehmood"
-                      className="w-full p-2.5 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/40 focus:outline-none"
-                    />
+                  <div className="p-3.5 bg-surface-container/20 rounded-xl border border-outline-variant/10 space-y-3">
+                    <div>
+                      <label className="block text-[11px] text-outline font-semibold mb-1">
+                        Walk-In Patient Name *
+                      </label>
+                      <input
+                        type="text"
+                        value={walkInName}
+                        onChange={(e) => setWalkInName(e.target.value)}
+                        placeholder="e.g., Tariq Mehmood"
+                        className="w-full p-2.5 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/40 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] text-outline font-semibold mb-1">
+                          Phone Number
+                        </label>
+                        <input
+                          type="tel"
+                          value={walkInPhone}
+                          onChange={(e) => setWalkInPhone(e.target.value)}
+                          placeholder="e.g., 0300-1234567"
+                          className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/40 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-outline font-semibold mb-1">
+                          Email Address
+                        </label>
+                        <input
+                          type="email"
+                          value={walkInEmail}
+                          onChange={(e) => setWalkInEmail(e.target.value)}
+                          placeholder="e.g., tariq@example.com"
+                          className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/40 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-outline font-semibold mb-1">
+                          Age (Years)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="130"
+                          value={walkInAge}
+                          onChange={(e) => setWalkInAge(e.target.value)}
+                          placeholder="e.g., 34"
+                          className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/40 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] text-outline font-semibold mb-1">
+                          Gender
+                        </label>
+                        <select
+                          value={walkInGender}
+                          onChange={(e) => setWalkInGender(e.target.value)}
+                          className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/40 focus:outline-none"
+                        >
+                          <option value="">Select gender...</option>
+                          <option value="Male">Male</option>
+                          <option value="Female">Female</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-outline font-semibold mb-1">
+                        CNIC / Identity No. (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={walkInCnic}
+                        onChange={(e) => setWalkInCnic(e.target.value)}
+                        placeholder="e.g., 35202-1234567-1"
+                        className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/40 focus:outline-none"
+                      />
+                    </div>
                   </div>
                 ) : (
                   <div className="relative" ref={patientDropdownRef}>
@@ -1355,11 +1609,69 @@ function LabBillingInner() {
                 </div>
               </div>
 
+              {/* Duplicate Invoice Guard Banner */}
+              {existingInvoiceForSelection && (
+                <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold text-amber-800 dark:text-amber-200">
+                          Invoice {existingInvoiceForSelection.invoiceId} Already Exists (
+                          {existingInvoiceForSelection.paymentStatus})
+                        </p>
+                        <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
+                          Total: Rs. {(existingInvoiceForSelection.totalAmount || 0).toLocaleString()} • Balance Due: Rs.{' '}
+                          {(existingInvoiceForSelection.balanceDue || 0).toLocaleString()}. Settle or view the existing invoice rather than creating a duplicate.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(existingInvoiceForSelection.balanceDue || 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleCollectBalance(existingInvoiceForSelection)}
+                        className="cursor-pointer px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px] hover:bg-emerald-700 transition-all flex items-center gap-1"
+                      >
+                        <Banknote className="w-3 h-3" />
+                        <span>Settle Balance (Rs. {(existingInvoiceForSelection.balanceDue || 0).toLocaleString()})</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setViewingInvoice(existingInvoiceForSelection)}
+                      className="cursor-pointer px-3 py-1.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-on-surface font-semibold text-[11px] hover:bg-surface-container flex items-center gap-1"
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span>View Receipt</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedOrderId('');
+                        setSelectedOrderIds([]);
+                        setSelectedConsultationId('');
+                        setSelectedTests([]);
+                        setNotes('');
+                        if (queryOrderId || queryOrderIds || queryConsultationId || queryPatientId) {
+                          lastAppliedQueryRef.current = '';
+                          router.replace('/dashboard/lab-technician/billing', { scroll: false });
+                        }
+                      }}
+                      className="cursor-pointer px-2.5 py-1.5 rounded-lg text-outline hover:text-on-surface text-[11px] font-semibold"
+                    >
+                      Clear Selection
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Submit Button */}
               <button
                 type="button"
                 onClick={handleCreateInvoice}
-                disabled={isSubmitting || selectedTests.length === 0}
+                disabled={isSubmitting || selectedTests.length === 0 || Boolean(existingInvoiceForSelection)}
                 className="cursor-pointer w-full py-3 bg-primary text-on-primary rounded-xl font-bold text-sm hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
               >
                 {isSubmitting ? (
@@ -1523,10 +1835,24 @@ function LabBillingInner() {
                       <td className="p-3 text-outline">{inv.date}</td>
                       <td className="p-3">
                         <span className="font-bold text-on-surface">{inv.patientName}</span>
-                        <span className="block text-[10px] text-outline font-mono">{inv.patientId}</span>
+                        <span className="block text-[10px] text-outline font-mono">
+                          {inv.patientId}
+                          {inv.patientId === 'WALK-IN' && inv.patientDetails?.phone
+                            ? ` • ${inv.patientDetails.phone}`
+                            : ''}
+                        </span>
                       </td>
                       <td className="p-3 font-mono text-[11px] text-outline">
-                        {inv.orderId ? (
+                        {inv.orderIds?.length > 1 ? (
+                          <div className="space-y-0.5">
+                            <span className="bg-primary/5 text-primary px-1.5 py-0.5 rounded font-semibold inline-block">
+                              {inv.orderIds.join(', ')}
+                            </span>
+                            {inv.consultationId && (
+                              <span className="block text-[9px] text-outline">{inv.consultationId}</span>
+                            )}
+                          </div>
+                        ) : inv.orderId ? (
                           <span className="bg-primary/5 text-primary px-1.5 py-0.5 rounded font-semibold">
                             {inv.orderId}
                           </span>
@@ -1651,19 +1977,62 @@ function LabBillingInner() {
                   <div className="text-right">
                     <span className="font-mono font-bold text-sm text-primary block">{viewingInvoice.invoiceId}</span>
                     <span className="text-[10px] text-outline">{viewingInvoice.date}</span>
-                    {viewingInvoice.orderId && (
+                    {viewingInvoice.orderIds?.length > 1 ? (
+                      <span className="block text-[10px] text-outline font-mono">
+                        Orders: {viewingInvoice.orderIds.join(', ')}
+                        {viewingInvoice.consultationId ? ` (${viewingInvoice.consultationId})` : ''}
+                      </span>
+                    ) : viewingInvoice.orderId ? (
                       <span className="block text-[10px] text-outline font-mono">Order: {viewingInvoice.orderId}</span>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 
                 {/* Patient Demographics */}
-                <div className="bg-surface-container/30 p-3 rounded-xl border border-outline-variant/10 flex justify-between items-center">
-                  <div>
+                <div className="bg-surface-container/30 p-3 rounded-xl border border-outline-variant/10 flex justify-between items-start gap-3">
+                  <div className="space-y-0.5">
                     <span className="text-[10px] text-outline uppercase font-semibold block">Patient Demographics</span>
-                    <span className="font-bold text-sm">{viewingInvoice.patientName}</span>
+                    <span className="font-bold text-sm block">{viewingInvoice.patientName}</span>
+                    {viewingInvoice.patientDetails &&
+                      (viewingInvoice.patientDetails.gender ||
+                        viewingInvoice.patientDetails.age !== undefined ||
+                        viewingInvoice.patientDetails.phone ||
+                        viewingInvoice.patientDetails.email ||
+                        viewingInvoice.patientDetails.cnic) && (
+                        <div className="text-[10px] text-outline space-y-0.5 pt-0.5">
+                          {(viewingInvoice.patientDetails.gender ||
+                            viewingInvoice.patientDetails.age !== undefined ||
+                            viewingInvoice.patientDetails.phone) && (
+                            <p>
+                              {[
+                                viewingInvoice.patientDetails.gender,
+                                viewingInvoice.patientDetails.age !== undefined
+                                  ? `${viewingInvoice.patientDetails.age} yrs`
+                                  : '',
+                                viewingInvoice.patientDetails.phone,
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            </p>
+                          )}
+                          {(viewingInvoice.patientDetails.email || viewingInvoice.patientDetails.cnic) && (
+                            <p>
+                              {[
+                                viewingInvoice.patientDetails.email
+                                  ? `Email: ${viewingInvoice.patientDetails.email}`
+                                  : '',
+                                viewingInvoice.patientDetails.cnic
+                                  ? `CNIC: ${viewingInvoice.patientDetails.cnic}`
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            </p>
+                          )}
+                        </div>
+                      )}
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <span className="text-[10px] text-outline uppercase font-semibold block">Patient ID</span>
                     <span className="font-mono font-bold text-xs">{viewingInvoice.patientId}</span>
                   </div>

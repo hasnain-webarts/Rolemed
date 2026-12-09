@@ -8,9 +8,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI || 'mongodb://localhost:27017/rolemed';
 
-// -------------------------------------------------------------
 // 1. Core Hospital Staff Users (Pakistani Identities & Retained Logins)
-// -------------------------------------------------------------
 const SEED_USERS = [
   {
     name: 'Dr. Tariq Mahmood',
@@ -72,8 +70,8 @@ const SEED_USERS = [
     ],
   },
   {
-    name: 'Dr. Sarah Johnson',
-    email: 'sarah.johnson@rolemed.org',
+    name: 'Dr. Kamran Qureshi',
+    email: 'kamran.qureshi@rolemed.org',
     password: 'password123',
     role: 'doctor',
     department: 'Cardiology & Clinical Operations',
@@ -139,22 +137,9 @@ const SEED_USERS = [
     office: 'Diagnostic Pathology Floor 2, Suite 204',
     isActive: true,
   },
-  {
-    name: 'Muhammad Ali',
-    email: 'patient@rolemed.org',
-    password: 'password123',
-    role: 'patient',
-    department: 'Patient Portal',
-    employeeId: 'PAT-USER-001',
-    patientId: 'PAT-001',
-    phone: '03002345678',
-    isActive: true,
-  },
 ];
 
-// -------------------------------------------------------------
 // 2. Master Patient Index (Pakistani Realism: CNIC, Names, Addresses)
-// -------------------------------------------------------------
 const SEED_PATIENTS = [
   {
     patientId: 'PAT-001',
@@ -338,9 +323,7 @@ const SEED_PATIENTS = [
   },
 ];
 
-// -------------------------------------------------------------
 // 3. Pharmacy Formulary (Prevalent Pakistani Brand Formulations in PKR)
-// -------------------------------------------------------------
 const SEED_MEDICINES = [
   {
     sku: 'MED-001',
@@ -718,9 +701,7 @@ const SEED_MEDICINES = [
   },
 ];
 
-// -------------------------------------------------------------
 // 12. Hospital Equipments, Biomedical Machinery & Ward Beds
-// -------------------------------------------------------------
 function generateHospitalBeds() {
   const beds = [];
   let seq = 1013;
@@ -1226,14 +1207,14 @@ const SEED_EQUIPMENTS = [
 
 async function seedDatabase() {
   console.log('====================================================');
-  console.log('🩺 RoleMed RB-HMS: Full Database Re-seeding in PKR');
+  console.log('[Seed] RoleMed RB-HMS: Full Database Re-seeding in PKR');
   console.log('   Context: Authentic Pakistani Healthcare Operations');
   console.log(`   Connecting to: ${MONGO_URI}`);
   console.log('====================================================');
 
   try {
     await mongoose.connect(MONGO_URI);
-    console.log('✓ Successfully connected to MongoDB.');
+    console.log('[OK] Successfully connected to MongoDB.');
 
     const db = mongoose.connection.db;
     const usersCollection = db.collection('users');
@@ -1271,7 +1252,7 @@ async function seedDatabase() {
       equipmentsCollection.deleteMany({}),
       notificationsCollection.deleteMany({}),
     ]);
-    console.log('  ✓ Purged all 15 collections cleanly.');
+    console.log('  [OK] Purged all 15 collections cleanly.');
 
     // 1. SEED MONOTONIC COUNTERS
     console.log('\n[1/14] Initializing Monotonic ID Counters (Counter Model)...');
@@ -1289,7 +1270,7 @@ async function seedDatabase() {
     ];
     for (const c of initialCounters) {
       await countersCollection.insertOne(c);
-      console.log(`  ✓ Initialized counter: [${c._id}] at seq ${c.seq}`);
+      console.log(`  [OK] Initialized counter: [${c._id}] at seq ${c.seq}`);
     }
 
     // 2. SEED USERS
@@ -1325,7 +1306,7 @@ async function seedDatabase() {
 
       const insertRes = await usersCollection.insertOne(doc);
       userMap[user.email.toLowerCase()] = insertRes.insertedId;
-      console.log(`  ✓ Staff: ${user.name} <${user.email}> [Role: ${user.role}]`);
+      console.log(`  [OK] Staff: ${user.name} <${user.email}> [Role: ${user.role}]`);
     }
 
     // 3. SEED PATIENTS
@@ -1339,7 +1320,7 @@ async function seedDatabase() {
       };
       const insertRes = await patientsCollection.insertOne(doc);
       patientMap[patient.patientId] = insertRes.insertedId;
-      console.log(`  ✓ Patient: [${patient.patientId}] ${patient.name} (${patient.gender}, ${patient.age}y - ${patient.bloodGroup}) [CNIC: ${patient.cnic}]`);
+      console.log(`  [OK] Patient: [${patient.patientId}] ${patient.name} (${patient.gender}, ${patient.age}y - ${patient.bloodGroup}) [CNIC: ${patient.cnic}]`);
     }
 
     // Dynamic Dates
@@ -1365,7 +1346,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Medicine: [${med.sku}] ${med.name} (${med.category}) - ${med.quantityPerPack}/pk @ PKR ${med.pricePerPack} (PKR ${med.unitPrice}/tab)`);
+      console.log(`  [OK] Medicine: [${med.sku}] ${med.name} (${med.category}) - ${med.quantityPerPack}/pk @ PKR ${med.pricePerPack} (PKR ${med.unitPrice}/tab)`);
     }
 
     // 5. SEED APPOINTMENTS
@@ -1533,7 +1514,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Appointment: [${apt.appointmentId}] ${apt.patientName} -> ${apt.doctorName} (${apt.date} ${apt.time}) [${apt.status}]`);
+      console.log(`  [OK] Appointment: [${apt.appointmentId}] ${apt.patientName} -> ${apt.doctorName} (${apt.date} ${apt.time}) [${apt.status}]`);
     }
 
     // 6. SEED ADMISSIONS
@@ -1603,7 +1584,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Admission: [${adm.admissionId}] ${adm.patientName} in ${adm.ward} Bed ${adm.bedNumber}`);
+      console.log(`  [OK] Admission: [${adm.admissionId}] ${adm.patientName} in ${adm.ward} Bed ${adm.bedNumber}`);
     }
 
     // 7. SEED CONSULTATIONS & ADDENDA
@@ -1704,7 +1685,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Consultation: [${con.consultationId}] ${con.patientName} -> ${con.diagnosis}`);
+      console.log(`  [OK] Consultation: [${con.consultationId}] ${con.patientName} -> ${con.diagnosis}`);
     }
 
     // 8. SEED PRESCRIPTIONS
@@ -1959,7 +1940,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Prescription: [${rx.prescriptionId}] ${rx.patientName} (${rx.drugs.length} drugs) [Total: PKR ${rx.totalAmount}] [${rx.status}]`);
+      console.log(`  [OK] Prescription: [${rx.prescriptionId}] ${rx.patientName} (${rx.drugs.length} drugs) [Total: PKR ${rx.totalAmount}] [${rx.status}]`);
     }
 
     // 9. SEED LAB ORDERS
@@ -2100,7 +2081,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Lab Order: [${req.orderId}] ${req.patientName} -> ${req.testName} [${req.status}]`);
+      console.log(`  [OK] Lab Order: [${req.orderId}] ${req.patientName} -> ${req.testName} [${req.status}]`);
     }
 
     // 10. SEED PHARMACY INVOICES
@@ -2232,7 +2213,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Pharmacy Invoice: [${inv.invoiceId}] ${inv.patientName} -> PKR ${inv.totalAmount} [${inv.paymentStatus}]`);
+      console.log(`  [OK] Pharmacy Invoice: [${inv.invoiceId}] ${inv.patientName} -> PKR ${inv.totalAmount} [${inv.paymentStatus}]`);
     }
 
     // 11. SEED LAB INVOICES
@@ -2350,7 +2331,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Lab Invoice: [${inv.invoiceId}] ${inv.patientName} -> PKR ${inv.totalAmount} [${inv.paymentStatus}]`);
+      console.log(`  [OK] Lab Invoice: [${inv.invoiceId}] ${inv.patientName} -> PKR ${inv.totalAmount} [${inv.paymentStatus}]`);
     }
 
     // 12. SEED DUTY ROSTERS & AUDIT LOGS
@@ -2425,7 +2406,7 @@ async function seedDatabase() {
           createdAt: new Date(),
           updatedAt: new Date(),
         });
-        console.log(`  ✓ Roster: [${ros.shift}] ${ros.staffName} (${ros.department})`);
+        console.log(`  [OK] Roster: [${ros.shift}] ${ros.staffName} (${ros.department})`);
       }
     }
 
@@ -2488,7 +2469,7 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Audit Log: [${log.action}] ${log.description.slice(0, 60)}...`);
+      console.log(`  [OK] Audit Log: [${log.action}] ${log.description.slice(0, 60)}...`);
     }
 
     // 13. SEED EQUIPMENTS & ASSETS
@@ -2499,11 +2480,11 @@ async function seedDatabase() {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
-      console.log(`  ✓ Asset [${item.assetId}]: ${item.name} (${item.category}) in ${item.department} [Rs. ${item.purchaseCostPkr.toLocaleString()}]`);
+      console.log(`  [OK] Asset [${item.assetId}]: ${item.name} (${item.category}) in ${item.department} [Rs. ${item.purchaseCostPkr.toLocaleString()}]`);
     }
 
     console.log('\n====================================================');
-    console.log('🎉 Full Hospital Seeding Completed Successfully in PKR!');
+    console.log('[OK] Full Hospital Seeding Completed Successfully in PKR!');
     console.log('   All 14 Collections Purged & Populated with Authentic Local Data.');
     console.log('====================================================\n');
 
@@ -2511,7 +2492,7 @@ async function seedDatabase() {
     console.log('Database connection closed cleanly.');
     process.exit(0);
   } catch (error) {
-    console.error('❌ Database seeding failed:', error);
+    console.error('[ERR] Database seeding failed:', error);
     if (mongoose.connection) {
       await mongoose.disconnect();
     }

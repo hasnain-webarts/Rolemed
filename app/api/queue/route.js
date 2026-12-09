@@ -7,11 +7,7 @@ const DOCTOR_ROOMS = {
   'Dr. Ayesha Siddiqui': { specialty: 'Cardiology', room: 'Chamber 302' },
   'Dr. Asim Raza': { specialty: 'Neurology', room: 'Chamber 304' },
   'Dr. Tariq Mahmood': { specialty: 'Clinical Operations', room: 'Suite 501' },
-  'Dr. Sarah Johnson': { specialty: 'Cardiology', room: 'Room 301' },
-  'Dr. Robert Chen': { specialty: 'Neurology', room: 'Room 304' },
-  'Dr. Elena Rodriguez': { specialty: 'General Surgery', room: 'Room 305' },
-  'Dr. Arthur Vance': { specialty: 'Clinical Operations', room: 'Room 101' },
-  'Dr. Michael Chen': { specialty: 'Lead Pharmacist', room: 'Room 102' },
+  'Dr. Kamran Qureshi': { specialty: 'Cardiology', room: 'Chamber 301' },
 };
 
 export async function GET(req) {

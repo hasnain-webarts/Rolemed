@@ -9,7 +9,7 @@ const BASE_URL = process.env.TEST_BASE_URL || 'http://localhost:3000';
 
 async function runTests() {
   console.log('====================================================');
-  console.log('🧪 ROLEMED PHASE 5: LABORATORY MANAGEMENT SYSTEM TEST');
+  console.log('ROLEMED PHASE 5: LABORATORY MANAGEMENT SYSTEM TEST');
   console.log('====================================================\n');
 
   let passed = 0;
@@ -17,10 +17,10 @@ async function runTests() {
 
   function assert(condition, message) {
     if (condition) {
-      console.log(`  ✓ PASS: ${message}`);
+      console.log(`  [PASS] ${message}`);
       passed++;
     } else {
-      console.error(`  ❌ FAIL: ${message}`);
+      console.error(`  [FAIL] ${message}`);
       failed++;
     }
   }
@@ -35,9 +35,7 @@ async function runTests() {
   const usersCol = db.collection('users');
 
   try {
-    // ----------------------------------------------------
     // Test 1: Cache Prevention Headers Verification
-    // ----------------------------------------------------
     console.log('[Test 1] Verifying Force-Dynamic & No-Cache HTTP Headers...');
     try {
       const [ordersRes, invoicesRes] = await Promise.all([
@@ -51,12 +49,10 @@ async function runTests() {
       assert(ordersCache.includes('no-store'), `/api/lab-orders returns Cache-Control: no-store (got "${ordersCache}")`);
       assert(invoicesCache.includes('no-store'), `/api/lab/invoices returns Cache-Control: no-store (got "${invoicesCache}")`);
     } catch (e) {
-      console.warn(`  ⚠️ Next.js server on ${BASE_URL} might not be running or reachable (${e.message}). Testing DB layer directly.`);
+      console.warn(`  [WARN] Next.js server on ${BASE_URL} might not be running or reachable (${e.message}). Testing DB layer directly.`);
     }
 
-    // ----------------------------------------------------
     // Test 2: Lab Order Specimen Lifecycle & Metrics Entry
-    // ----------------------------------------------------
     console.log('\n[Test 2] Lab Order Specimen Collection & Results Lifecycle...');
     
     // Create test lab order
@@ -64,8 +60,8 @@ async function runTests() {
     await labOrdersCol.insertOne({
       orderId: testOrderId,
       patientId: 'PAT-001',
-      patientName: 'John Doe',
-      doctorName: 'Dr. Sarah Johnson',
+      patientName: 'Ahmed Raza',
+      doctorName: 'Dr. Ayesha Siddiqui',
       testName: 'Complete Blood Count (CBC) with ESR',
       priority: 'Urgent',
       status: 'Pending',
@@ -84,7 +80,7 @@ async function runTests() {
         $set: {
           status: 'In Progress',
           specimenCollectedAt: new Date(),
-          processedBy: 'Elena Rostova, Lab Technologist',
+          processedBy: 'Bilal Ahmed, Lab Technologist',
           updatedAt: new Date(),
         },
       }
@@ -120,9 +116,7 @@ async function runTests() {
     // Clean up test order
     await labOrdersCol.deleteOne({ orderId: testOrderId });
 
-    // ----------------------------------------------------
     // Test 3: Lab Invoicing in Pakistani Rupees (PKR)
-    // ----------------------------------------------------
     console.log('\n[Test 3] Lab Invoicing in PKR & Payment Status Toggle...');
     
     const testInvoiceId = `LAB-INV-TEST-${Date.now().toString().slice(-4)}`;
@@ -145,7 +139,7 @@ async function runTests() {
       totalAmount,
       paymentStatus: 'Unpaid',
       paymentMethod: 'Cash',
-      billedBy: 'Elena Rostova, Lab Technologist',
+      billedBy: 'Bilal Ahmed, Lab Technologist',
       date: new Date().toISOString().split('T')[0],
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -169,9 +163,7 @@ async function runTests() {
     // Clean up test invoice
     await labInvoicesCol.deleteOne({ invoiceId: testInvoiceId });
 
-    // ----------------------------------------------------
     // Test 4: Lab Technician Profile Persistence
-    // ----------------------------------------------------
     console.log('\n[Test 4] Lab Technician Profile Persistence in MongoDB...');
 
     const originalUser = await usersCol.findOne({ role: 'lab-technician' });
@@ -194,9 +186,7 @@ async function runTests() {
       { $set: { labWing: originalWing, updatedAt: new Date() } }
     );
 
-    // ----------------------------------------------------
     // Final Summary
-    // ----------------------------------------------------
     console.log('\n====================================================');
     console.log(`Phase 5 Test Suite Results: ${passed} Passed, ${failed} Failed`);
     console.log('====================================================');

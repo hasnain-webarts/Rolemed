@@ -6,7 +6,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 async function verifyPharmacistCrudAndCaching() {
   const baseUrl = 'http://localhost:3000';
   console.log('====================================================');
-  console.log('🧪 Starting Pharmacist CRUD & Caching Verification Suite');
+  console.log('Starting Pharmacist CRUD & Caching Verification Suite');
   console.log('====================================================\n');
 
   let passedTests = 0;
@@ -51,7 +51,7 @@ async function verifyPharmacistCrudAndCaching() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ adjustQty: -2 }),
   });
-  console.log('  ✓ Test 1 Passed: Cache-Control verified and stock adjustment persisted.\n');
+  console.log('  [OK] Test 1 Passed: Cache-Control verified and stock adjustment persisted.\n');
   passedTests++;
 
   // TEST 2: Prescriptions GET Cache-Control & Dispensation Persistence
@@ -96,7 +96,7 @@ async function verifyPharmacistCrudAndCaching() {
   } else {
     console.log('  - All prescriptions already dispensed. Skipping mutation, cache-control validated.');
   }
-  console.log('  ✓ Test 2 Passed: Prescription cache headers & dispensation validated.\n');
+  console.log('  [OK] Test 2 Passed: Prescription cache headers & dispensation validated.\n');
   passedTests++;
 
   // TEST 3: Pharmacy Invoices GET Cache-Control & Toggle Payment Status
@@ -130,7 +130,7 @@ async function verifyPharmacistCrudAndCaching() {
   if (verifyInvData.invoice.paymentStatus !== nextStatus) {
     throw new Error('Test 3 Failed: Invoice payment status did not persist across fresh GET');
   }
-  console.log('  ✓ Test 3 Passed: Invoice caching and status toggle persistence validated.\n');
+  console.log('  [OK] Test 3 Passed: Invoice caching and status toggle persistence validated.\n');
   passedTests++;
 
   // TEST 4: Staff Profile GET & PATCH Persistence
@@ -167,16 +167,16 @@ async function verifyPharmacistCrudAndCaching() {
   if (verifyProfData.user.phone !== testPhone) {
     throw new Error('Test 4 Failed: Profile phone update did not persist in MongoDB');
   }
-  console.log('  ✓ Test 4 Passed: Staff profile persistence in MongoDB validated.\n');
+  console.log('  [OK] Test 4 Passed: Staff profile persistence in MongoDB validated.\n');
   passedTests++;
 
   // TEST 5: Summary
   console.log('====================================================');
-  console.log(`🎉 ALL ${passedTests}/${totalTests} PHARMACIST CRUD & CACHING TESTS PASSED!`);
+  console.log(`[OK] ALL ${passedTests}/${totalTests} PHARMACIST CRUD & CACHING TESTS PASSED!`);
   console.log('====================================================');
 }
 
 verifyPharmacistCrudAndCaching().catch((err) => {
-  console.error('\n❌ Test Suite Failed:', err.message);
+  console.error('\n[ERR] Test Suite Failed:', err.message);
   process.exit(1);
 });

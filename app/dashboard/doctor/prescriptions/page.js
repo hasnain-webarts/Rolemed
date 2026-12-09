@@ -238,7 +238,7 @@ function PrescriptionsContent() {
           patientId: patient.id,
           drugs: addedDrugs,
           generalInstructions: generalInstructions || 'Take medications as directed. Finish course unless adverse reactions occur.',
-          doctorName: 'Dr. Sarah Johnson',
+          doctorName: 'Attending Physician',
         }),
       });
 
@@ -362,7 +362,7 @@ function PrescriptionsContent() {
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-outline w-4 h-4" />
                       <input
                         type="text"
-                        placeholder="Search patient by name or ID (e.g. John Doe, PAT-001)..."
+                        placeholder="Search patient by name or ID (e.g. Muhammad Ali, PAT-001)..."
                         value={patientSearch}
                         onChange={(e) => {
                           setPatientSearch(e.target.value);

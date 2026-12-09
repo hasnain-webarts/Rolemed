@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 /**
- * Hospital Operational Settings & Billing Policy Model (RM-CFG-001)
+ * Hospital Operational Settings & Billing Policy Model
  * Governs active hospital billing mode, enabled departmental collection counters,
  * department billing configuration (merged vs separate and final billing desk),
  * fulfillment payment gates, and inpatient daily bed pricing.

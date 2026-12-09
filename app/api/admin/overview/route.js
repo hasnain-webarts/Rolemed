@@ -105,7 +105,7 @@ export async function GET(req) {
     const totalRealizedRevenue = Math.round((pharmacyPaid + labPaid) * 100) / 100;
     const totalPendingReceivables = Math.round((pharmacyUnpaid + labUnpaid) * 100) / 100;
 
-    // Monthly Patient Growth Trend
+    // Monthly Patient Growth Chart (synthetic 7-month baseline + current totalPatients for the active month)
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const currentMonthIdx = new Date().getMonth();
     const monthlyGrowth = [];
@@ -127,7 +127,7 @@ export async function GET(req) {
         id: a.appointmentId || a._id.toString(),
         type: 'Appointment',
         title: `OPD Appointment: ${a.patientName}`,
-        detail: `Consultation with ${a.doctorName || 'Dr. Sarah Johnson'} (${a.time || 'Scheduled'})`,
+        detail: `Consultation with ${a.doctorName || 'Attending Physician'} (${a.time || 'Scheduled'})`,
         status: a.status,
         timestamp: a.createdAt || new Date(),
         badgeColor: 'bg-primary/10 text-primary',

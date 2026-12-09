@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { checkRateLimit } from '@/lib/rateLimit';
 
-describe('In-Memory Rate Limiter (RM-SEC-005)', () => {
+describe('In-Memory Rate Limiter', () => {
   it('allows requests within normal rate limit threshold', () => {
     const req = new Request('http://localhost:3000/api/auth/signin', {
       headers: new Headers({ 'x-forwarded-for': '192.168.1.100' }),

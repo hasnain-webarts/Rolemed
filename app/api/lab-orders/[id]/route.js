@@ -3,8 +3,12 @@ import connectDB from '@/db/connectDB';
 import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import LabOrder from '@/models/LabOrder';
 import LabInvoice from '@/models/LabInvoice';
+import HospitalInvoice from '@/models/HospitalInvoice';
+import DiagnosticTest from '@/models/DiagnosticTest';
 import Patient from '@/models/Patient';
 import { dispatchNotification } from '@/lib/notificationService';
+import { dispatchCompletedLabReportEmail } from '@/lib/labReportDispatcher';
+import { computeLabOutstandingBalance } from '@/lib/labCatalogUtils';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -17,7 +21,7 @@ const NO_CACHE_HEADERS = {
 
 export async function GET(req, { params }) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'lab-technician', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor', 'lab-technician']);
     if (auth instanceof NextResponse) return auth;
 
     await connectDB();
@@ -107,55 +111,86 @@ export async function PATCH(req, { params }) {
     }
 
     // STRICT FINANCIAL VERIFICATION GATE FOR LAB REPORT RELEASE
-    // Reports are released if and only if the corresponding Lab Invoice is Paid.
-    // If Unpaid, a payment reminder notification is dispatched instead.
+    // Reports are released if the invoice/order is Paid or Waived (across LabInvoice or HospitalInvoice).
+    // If Unpaid or Partially Paid, a payment reminder with accurate balanceDue / catalog total is dispatched.
     if (labOrder.status === 'Completed') {
       (async () => {
         try {
-          const [invoice, patient] = await Promise.all([
-            LabInvoice.findOne({ orderId: labOrder.orderId }).lean(),
-            Patient.findOne({ patientId: labOrder.patientId }).select('email phone').lean(),
+          const [invoice, hospitalInvoice, patient, catalogTests, siblingUnbilledOrders] = await Promise.all([
+            LabInvoice.findOne({
+              $or: [{ orderId: labOrder.orderId }, { orderIds: labOrder.orderId }],
+            }).lean(),
+            HospitalInvoice.findOne({
+              'items.referenceId': labOrder.orderId,
+              paymentStatus: 'Paid',
+            })
+              .select('invoiceId paymentStatus totalAmount')
+              .lean(),
+            labOrder.patientId !== 'WALK-IN'
+              ? Patient.findOne({ patientId: labOrder.patientId }).select('email phone').lean()
+              : Promise.resolve(null),
+            DiagnosticTest.find({}).select('testCode testName price').lean(),
+            labOrder.consultationId
+              ? LabOrder.find({
+                  consultationId: labOrder.consultationId,
+                  patientId: labOrder.patientId,
+                  status: { $nin: ['Cancelled', 'Specimen Rejected'] },
+                  billingStatus: { $nin: ['Paid', 'Waived'] },
+                })
+                  .select('orderId testName billingStatus status consultationId patientId')
+                  .lean()
+              : Promise.resolve([]),
           ]);
 
-          const isPaid = invoice && invoice.paymentStatus === 'Paid';
+          const recipientEmail =
+            patient?.email || invoice?.patientDetails?.email || labOrder.patientContact?.email || '';
+          const recipientPhone =
+            patient?.phone || invoice?.patientDetails?.phone || labOrder.patientContact?.phone || '';
 
-          if (isPaid) {
-            await dispatchNotification({
-              recipientId: labOrder.patientId,
-              recipientRole: 'patient',
-              recipientName: labOrder.patientName,
-              recipientEmail: patient?.email || '',
-              recipientPhone: patient?.phone || '',
-              type: 'LAB_REPORT_READY',
-              data: {
-                orderId: labOrder.orderId,
-                patientId: labOrder.patientId,
-                patientName: labOrder.patientName,
-                testName: labOrder.testName,
-                specimenType: labOrder.specimenType,
-                processedBy: labOrder.processedBy,
-              },
-              channels: ['email', 'whatsapp', 'in_app'],
-              metadata: { orderId: labOrder.orderId, invoiceId: invoice?.invoiceId, isPaid: true },
+          const billingSummary = computeLabOutstandingBalance({
+            labOrder,
+            invoice,
+            hospitalInvoice,
+            siblingUnbilledOrders,
+            catalogTests,
+          });
+
+          if (billingSummary.isSettled) {
+            const orderObj = typeof labOrder.toObject === 'function' ? labOrder.toObject() : labOrder;
+            await dispatchCompletedLabReportEmail({
+              completedOrders: [orderObj],
+              invoiceId: invoice?.invoiceId || hospitalInvoice?.invoiceId || '',
+              fallbackContact: { email: recipientEmail, phone: recipientPhone },
             });
           } else {
-            // Bill is unpaid; dispatch payment reminder notice instead of official report
+            // Bill is unpaid or partially paid; dispatch payment reminder notice with true outstanding balance
             await dispatchNotification({
               recipientId: labOrder.patientId,
               recipientRole: 'patient',
               recipientName: labOrder.patientName,
-              recipientEmail: patient?.email || '',
-              recipientPhone: patient?.phone || '',
+              recipientEmail,
+              recipientPhone,
               type: 'LAB_PAYMENT_PENDING',
               data: {
                 orderId: labOrder.orderId,
                 patientId: labOrder.patientId,
                 patientName: labOrder.patientName,
                 testName: labOrder.testName,
-                amountDue: invoice?.totalAmount || invoice?.finalAmount || 0,
+                amountDue: billingSummary.amountDue,
+                totalBill: billingSummary.totalBill,
+                advancePaid: billingSummary.advancePaid,
+                invoiceStatus: billingSummary.invoiceStatus,
+                consultationId: labOrder.consultationId || '',
+                relatedOrderIds: billingSummary.relatedOrderIds,
               },
               channels: ['email', 'whatsapp', 'in_app'],
-              metadata: { orderId: labOrder.orderId, invoiceId: invoice?.invoiceId, isPaid: false },
+              metadata: {
+                orderId: labOrder.orderId,
+                invoiceId: invoice?.invoiceId,
+                isPaid: false,
+                amountDue: billingSummary.amountDue,
+                invoiceStatus: billingSummary.invoiceStatus,
+              },
             });
           }
         } catch (notifErr) {

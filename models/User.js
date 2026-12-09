@@ -30,7 +30,7 @@ const UserSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Please designate an assigned hospital role'],
       enum: {
-        values: ['admin', 'doctor', 'receptionist', 'pharmacist', 'lab-technician', 'patient'],
+        values: ['admin', 'doctor', 'receptionist', 'pharmacist', 'lab-technician'],
         message: '{VALUE} is not a valid hospital role',
       },
     },
@@ -44,12 +44,6 @@ const UserSchema = new mongoose.Schema(
       unique: true,
       sparse: true,
       trim: true,
-    },
-    patientId: {
-      type: String,
-      default: '',
-      trim: true,
-      sparse: true,
     },
     phone: {
       type: String,

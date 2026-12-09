@@ -43,8 +43,8 @@ describe('Universal Authentication & RBAC Guard (authenticateRoute)', () => {
       method: 'GET',
       headers: new Headers({
         'x-internal-key': TEST_SECRET,
-        'x-user-role': 'patient',
-        'x-user-id': 'PAT-TEST-001',
+        'x-user-role': 'receptionist',
+        'x-user-id': 'REC-TEST-001',
       }),
     });
 
@@ -55,7 +55,26 @@ describe('Universal Authentication & RBAC Guard (authenticateRoute)', () => {
     const body = await result.json();
     expect(body.success).toBe(false);
     expect(body.error).toContain('Forbidden');
-    expect(body.error).toContain("Your role 'patient' lacks permission");
+    expect(body.error).toContain("Your role 'receptionist' lacks permission");
+  });
+
+  it('rejects decommissioned patient role with HTTP 403 even when allowedRoles is null', async () => {
+    const req = new Request('http://localhost:3000/api/profile', {
+      method: 'GET',
+      headers: new Headers({
+        'x-internal-key': TEST_SECRET,
+        'x-user-role': 'patient',
+        'x-user-id': 'PAT-TEST-001',
+      }),
+    });
+
+    const result = await authenticateRoute(req, null);
+    expect(result).toBeInstanceOf(NextResponse);
+    expect(result.status).toBe(403);
+
+    const body = await result.json();
+    expect(body.success).toBe(false);
+    expect(body.error).toContain('Patient portal access has been disabled');
   });
 
   it('allows authenticated users whose role matches allowedRoles', async () => {

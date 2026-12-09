@@ -28,7 +28,7 @@ export default function AddDoctorPage({ onAddDoctor, onCancel }) {
             department: `${specialization} • ${room}`,
             schedule: "Mon, Wed, Fri (09:00 - 17:00)",
             statusColor: "bg-secondary",
-            img: "https://lh3.googleusercontent.com/aida-public/AB6AXuBtZDZ50_7mbUAunWgG5wv27gcQnAx1WXclAcGWY-MyUNnJSy2o888KxeCtlKSMNykpc0d7RYpSTLw7uFLAYLvEgvvkrrflFG7D6untiKRdi4d9El4xKPEN6hVyc8htETwm_8hTzDNzQhy0xkYuJXcx6n0gq0A96vd1NBBjCA2xiwbY-ADg0hmV7YL9wdoJYalQxcmuQVKslrNlhK37oQxC6-7rHUyaEeFNfGjyepSYDmtt-fRAinecd6p-bOqaJfuHsR5R1Vo98G0G"
+            img: ""
         };
 
         if (onAddDoctor) {
@@ -71,7 +71,7 @@ export default function AddDoctorPage({ onAddDoctor, onCancel }) {
                                 <input
                                     required
                                     className="w-full px-md py-2 rounded-lg border border-outline-variant focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all bg-surface-bright"
-                                    placeholder="Dr. John Doe"
+                                    placeholder="Dr. Ayesha Siddiqui"
                                     type="text"
                                     value={name}
                                     onChange={(e) => setName(e.target.value)}

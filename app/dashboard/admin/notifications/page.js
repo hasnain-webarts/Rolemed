@@ -96,7 +96,7 @@ export default function NotificationsOutboxPage() {
   async function handleSendTestEmail(e) {
     if (e) e.preventDefault();
     if (!testEmailAddress || !testEmailAddress.includes('@')) {
-      setActionErrorMsg('Please enter a valid recipient email address (e.g. user@example.com).');
+      setActionErrorMsg('Please enter a valid recipient email address (e.g. staff@rolemed.org).');
       return;
     }
     setTestEmailLoading(true);

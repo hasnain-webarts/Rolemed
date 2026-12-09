@@ -16,7 +16,7 @@ const NO_CACHE_HEADERS = {
 /**
  * GET /api/doctors
  * Authenticated clinical directory of hospital doctors and specialists.
- * Accessible to receptionist, doctor, admin, pharmacist, lab-technician, and patient roles.
+ * Accessible to receptionist, doctor, admin, pharmacist, and lab-technician roles.
  */
 export async function GET(req) {
   try {
@@ -26,7 +26,6 @@ export async function GET(req) {
       'receptionist',
       'pharmacist',
       'lab-technician',
-      'patient',
     ]);
     if (auth instanceof NextResponse) return auth;
 

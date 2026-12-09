@@ -53,7 +53,7 @@ const DIAGNOSIS_MAP = {
 
 function ConsultationsContent() {
   const { data: session } = useSession();
-  const doctorName = session?.user?.name || 'Dr. Sarah Johnson';
+  const doctorName = session?.user?.name || 'Attending Physician';
 
   const searchParams = useSearchParams();
   const paramPatientId = searchParams.get('patientId') || '';
@@ -680,7 +680,7 @@ function ConsultationsContent() {
                     <p className="text-xs text-outline font-bold uppercase">Date of Visit</p>
                     <p className="font-semibold text-on-surface-variant text-body-sm">{viewingDetails.date}</p>
                     <span className="inline-block mt-1 text-[10px] font-bold text-secondary bg-secondary-container px-2 py-0.5 rounded-full uppercase">
-                      Physician: {viewingDetails.doctorName || 'Dr. Sarah Johnson'}
+                      Physician: {viewingDetails.doctorName || 'Attending Physician'}
                     </span>
                   </div>
                 </div>

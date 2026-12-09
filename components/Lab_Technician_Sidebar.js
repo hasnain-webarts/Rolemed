@@ -29,7 +29,7 @@ function LabTechnicianSidebar({ isOpen, onClose }) {
         return () => { isMounted = false; };
     }, []);
 
-    const userName = session?.user?.name || "Felix Vance";
+    const userName = session?.user?.name || "Lab Technologist";
     const userRole = session?.user?.role || "lab-technician";
 
     const mainLinks = [

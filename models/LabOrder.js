@@ -14,7 +14,7 @@ const LabOrderSchema = new mongoose.Schema(
     patient: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Patient',
-      required: true,
+      required: false,
     },
     patientId: {
       type: String,
@@ -28,6 +28,13 @@ const LabOrderSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    patientContact: {
+      phone: { type: String, trim: true, default: '' },
+      email: { type: String, trim: true, lowercase: true, default: '' },
+      age: { type: Number, min: 0, max: 130 },
+      gender: { type: String, enum: ['', 'Male', 'Female', 'Other'], default: '' },
+      cnic: { type: String, trim: true, default: '' },
+    },
     doctor: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -36,7 +43,7 @@ const LabOrderSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      default: 'Dr. Sarah Johnson',
+      default: 'Attending Physician',
     },
     consultationId: {
       type: String,

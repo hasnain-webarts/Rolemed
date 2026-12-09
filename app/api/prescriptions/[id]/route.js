@@ -15,7 +15,7 @@ const NO_CACHE_HEADERS = {
 
 export async function GET(req, { params }) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'pharmacist', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor', 'pharmacist']);
     if (auth instanceof NextResponse) return auth;
 
     await connectDB();
@@ -91,7 +91,7 @@ export async function PATCH(req, { params }) {
       updateData.paymentMethod =
         existingRx.paymentStatus === 'Paid' ? existingRx.paymentMethod || 'Cash' : 'Pending';
 
-      // Deduct inventory stock for all drugs atomically; block with 409 if insufficient
+      // Validate and deduct inventory stock per drug; block with 409 if insufficient
       const drugsToDispense = body.drugs || existingRx.drugs || [];
       const stockResult = await deductMedicineStock(drugsToDispense);
       if (!stockResult.ok) {
@@ -111,7 +111,7 @@ export async function PATCH(req, { params }) {
     return NextResponse.json({
       success: true,
       message: isNowDispensed
-        ? 'Prescription dispensed, payment recorded, and inventory stock updated in PKR'
+        ? 'Prescription dispensed and inventory stock updated'
         : 'Prescription updated successfully',
       prescription,
       currency: 'PKR',

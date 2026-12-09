@@ -121,7 +121,7 @@ export async function PATCH(req, { params }) {
           }
         }
       } else {
-        // Direct write for standalone MongoDB deployments (RM-DATA-001)
+        // Direct write for standalone MongoDB deployments
         admission.status = 'Discharged';
         admission.dischargeDate = new Date();
         if (body.notes) admission.notes = body.notes;

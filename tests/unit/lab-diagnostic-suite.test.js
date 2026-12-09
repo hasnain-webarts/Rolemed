@@ -3,7 +3,18 @@ import mongoose from 'mongoose';
 import DiagnosticTest, { DEFAULT_DIAGNOSTIC_CATALOG } from '@/models/DiagnosticTest';
 import LabInvoice from '@/models/LabInvoice';
 import LabOrder from '@/models/LabOrder';
-import { resolveLabOrderFee } from '@/lib/labCatalogUtils';
+import {
+  resolveLabOrderFee,
+  matchDiagnosticTest,
+  buildInitialMetricValues,
+  buildCatalogSubmission,
+  getSiblingLabOrders,
+  groupLabOrdersByBatch,
+  invoiceMatchesOrder,
+  computeLabOutstandingBalance,
+  formatReferringDoctor,
+} from '@/lib/labCatalogUtils';
+import { formatLabReportEntries } from '@/lib/labReportDispatcher';
 
 describe('Diagnostic Suite & Laboratory Billing Verification', () => {
   describe('DiagnosticTest Model & Default Catalog', () => {
@@ -191,6 +202,377 @@ describe('Diagnostic Suite & Laboratory Billing Verification', () => {
       expect(resolveLabOrderFee('Complete Blood Count (CBC) with ESR', DEFAULT_DIAGNOSTIC_CATALOG)).toBe(950);
       expect(resolveLabOrderFee('T-LIP', DEFAULT_DIAGNOSTIC_CATALOG)).toBe(1800);
       expect(resolveLabOrderFee('Unlisted Rare Assay', DEFAULT_DIAGNOSTIC_CATALOG)).toBe(800);
+    });
+  });
+
+  describe('Dynamic Catalog Parameter Matching & Submission Helpers', () => {
+    it('matches all 12 DEFAULT_DIAGNOSTIC_CATALOG tests with their complete metrics definitions', () => {
+      for (const catalogTest of DEFAULT_DIAGNOSTIC_CATALOG) {
+        const matched = matchDiagnosticTest(catalogTest.testName, DEFAULT_DIAGNOSTIC_CATALOG);
+        expect(matched).not.toBeNull();
+        expect(matched.testCode).toBe(catalogTest.testCode);
+        expect(matched.metrics.length).toBe(catalogTest.metrics.length);
+      }
+
+      const ua = matchDiagnosticTest('Urine Routine Examination (Urine R/E)', DEFAULT_DIAGNOSTIC_CATALOG);
+      expect(ua.metrics.map((m) => m.key)).toEqual(['appearance', 'spGravity', 'ph', 'protein', 'pusCells', 'rbcUr']);
+
+      const cbc = matchDiagnosticTest('Complete Blood Count (CBC) with ESR', DEFAULT_DIAGNOSTIC_CATALOG);
+      expect(cbc.metrics.map((m) => m.key)).toEqual(['hb', 'wbc', 'platelets', 'rbc', 'esr']);
+
+      const hba1c = matchDiagnosticTest('Glycated Hemoglobin (HbA1c)', DEFAULT_DIAGNOSTIC_CATALOG);
+      expect(hba1c.metrics.map((m) => m.key)).toEqual(['hba1c', 'eag']);
+
+      const lft = matchDiagnosticTest('Liver Function Panel (ALT, AST, Bilirubin)', DEFAULT_DIAGNOSTIC_CATALOG);
+      expect(lft.metrics.map((m) => m.key)).toEqual(['alt', 'ast', 'bilirubin', 'alp']);
+
+      const rft = matchDiagnosticTest('Renal Function Panel (Urea, Creatinine)', DEFAULT_DIAGNOSTIC_CATALOG);
+      expect(rft.metrics.map((m) => m.key)).toEqual(['creatinine', 'bun', 'uricAcid']);
+
+      const dengue = matchDiagnosticTest('Dengue NS1 Antigen & Serology', DEFAULT_DIAGNOSTIC_CATALOG);
+      expect(dengue.metrics).toHaveLength(3);
+      expect(dengue.metrics.every((m) => m.fieldType === 'select')).toBe(true);
+    });
+
+    it('matches seeded and variant test names while returning null for unlisted assays', () => {
+      expect(
+        matchDiagnosticTest('Complete Blood Count (CBC) with Platelets', DEFAULT_DIAGNOSTIC_CATALOG)?.testCode
+      ).toBe('T-CBC');
+      expect(
+        matchDiagnosticTest('Lipid Profile (Cholesterol, HDL, LDL, Triglycerides)', DEFAULT_DIAGNOSTIC_CATALOG)?.testCode
+      ).toBe('T-LIP');
+      expect(
+        matchDiagnosticTest('Liver Function Tests (LFT Panel) with Bilirubin', DEFAULT_DIAGNOSTIC_CATALOG)?.testCode
+      ).toBe('T-LFT');
+      expect(
+        matchDiagnosticTest('Dengue NS1 Antigen Rapid & Serology', DEFAULT_DIAGNOSTIC_CATALOG)?.testCode
+      ).toBe('T-DENGUE');
+
+      expect(matchDiagnosticTest('Unlisted Rare Assay', DEFAULT_DIAGNOSTIC_CATALOG)).toBeNull();
+      expect(
+        matchDiagnosticTest('Cardiac Enzymes: Troponin-I Quantitative & CK-MB', DEFAULT_DIAGNOSTIC_CATALOG)
+      ).toBeNull();
+      expect(
+        matchDiagnosticTest('Typhidot IgM / IgG (Enteric Fever Screening)', DEFAULT_DIAGNOSTIC_CATALOG)
+      ).toBeNull();
+    });
+
+    it('matches custom catalog tests with custom metrics cleanly', () => {
+      const customCatalog = [
+        ...DEFAULT_DIAGNOSTIC_CATALOG,
+        {
+          testCode: 'T-101',
+          testName: 'Serum Ferritin Profile',
+          price: 1800,
+          metrics: [
+            { name: 'Serum Ferritin', key: 'serumferritin', unit: 'ng/mL', referenceRange: '20 - 250', fieldType: 'number', isRequired: true },
+          ],
+        },
+      ];
+
+      const matched = matchDiagnosticTest('Serum Ferritin Profile', customCatalog);
+      expect(matched?.testCode).toBe('T-101');
+      expect(matched?.metrics).toHaveLength(1);
+      expect(matchDiagnosticTest('Unrelated Custom String 101', customCatalog)).toBeNull();
+    });
+
+    it('initializes metric values case-insensitively and strips trailing units to prevent double-appending', () => {
+      const cbc = DEFAULT_DIAGNOSTIC_CATALOG.find((t) => t.testCode === 'T-CBC');
+      const rft = DEFAULT_DIAGNOSTIC_CATALOG.find((t) => t.testCode === 'T-RFT');
+      const hba1c = DEFAULT_DIAGNOSTIC_CATALOG.find((t) => t.testCode === 'T-HBA1C');
+
+      const cbcInit = buildInitialMetricValues(cbc.metrics, {
+        hb: '14.2 g/dL',
+        WBC: '7.5 K/µL',
+        esr: '12 mm/hr',
+      });
+      expect(cbcInit).toEqual({
+        hb: '14.2',
+        wbc: '7.5',
+        platelets: '',
+        rbc: '',
+        esr: '12',
+      });
+
+      const rftInit = buildInitialMetricValues(rft.metrics, {
+        creatinine: '0.9 mg/dL',
+        uricacid: '5.4 mg/dL',
+      });
+      expect(rftInit).toEqual({
+        creatinine: '0.9',
+        bun: '',
+        uricAcid: '5.4',
+      });
+
+      const hba1cInit = buildInitialMetricValues(hba1c.metrics, { hba1c: '5.6%' });
+      expect(hba1cInit).toEqual({ hba1c: '5.6', eag: '' });
+    });
+
+    it('compiles structured resultMetrics with units, omits blank optional fields, and handles empty fallback', () => {
+      const hba1c = DEFAULT_DIAGNOSTIC_CATALOG.find((t) => t.testCode === 'T-HBA1C');
+      const compiled = buildCatalogSubmission(
+        hba1c,
+        { hba1c: '6.1%', eag: '' },
+        'Borderline prediabetic range.'
+      );
+
+      expect(compiled.metrics).toEqual({ hba1c: '6.1%' });
+      expect(compiled.resultString).toContain('Glycated Hemoglobin (HbA1c): HbA1c Level: 6.1%');
+      expect(compiled.resultString).toContain('(Ref: < 5.7 (Normal), 5.7 - 6.4 (Prediabetes))');
+      expect(compiled.resultString).toContain('Borderline prediabetic range.');
+
+      const cbc = DEFAULT_DIAGNOSTIC_CATALOG.find((t) => t.testCode === 'T-CBC');
+      const cbcCompiled = buildCatalogSubmission(cbc, { hb: '14.0', esr: '11' }, '');
+      expect(cbcCompiled.metrics).toEqual({ hb: '14.0 g/dL', esr: '11 mm/hr' });
+
+      const ua = DEFAULT_DIAGNOSTIC_CATALOG.find((t) => t.testCode === 'T-UA');
+      const fallbackCompiled = buildCatalogSubmission(ua, {}, 'Specimen clear, no abnormalities noted.');
+      expect(fallbackCompiled.metrics).toEqual({ findings: 'Specimen clear, no abnormalities noted.' });
+      expect(fallbackCompiled.resultString).toBe('Specimen clear, no abnormalities noted.');
+
+      const defaultFallback = buildCatalogSubmission(ua, {}, '');
+      expect(defaultFallback.metrics).toEqual({});
+      expect(defaultFallback.resultString).toBe('Diagnostic examination completed within expected clinical limits.');
+    });
+  });
+
+  describe('Combined Multi-Order Grouping & LabInvoice Matching', () => {
+    const sampleOrders = [
+      { orderId: 'REQ-315', patientId: 'PAT-017', patientName: 'Muhammad Ahmed', consultationId: 'CON-1008', testName: 'Urine Routine Examination (Urine R/E)', status: 'Completed', billingStatus: 'Unbilled', date: '2026-12-09' },
+      { orderId: 'REQ-314', patientId: 'PAT-017', patientName: 'Muhammad Ahmed', consultationId: 'CON-1008', testName: 'Complete Blood Count (CBC) with ESR', status: 'Completed', billingStatus: 'Unbilled', date: '2026-12-09' },
+      { orderId: 'REQ-313', patientId: 'PAT-017', patientName: 'Muhammad Ahmed', consultationId: 'CON-1008', testName: 'Fasting Blood Sugar (FBS)', status: 'Completed', billingStatus: 'Unbilled', date: '2026-12-09' },
+      { orderId: 'REQ-312', patientId: 'PAT-017', patientName: 'Muhammad Ahmed', consultationId: 'CON-1008', testName: 'Lipid Profile', status: 'Cancelled', billingStatus: 'Unbilled', date: '2026-12-09' },
+      { orderId: 'REQ-311', patientId: 'PAT-017', patientName: 'Muhammad Ahmed', consultationId: 'CON-1008', testName: 'Thyroid Stimulating Hormone (TSH)', status: 'Completed', billingStatus: 'Paid', date: '2026-12-09' },
+      { orderId: 'REQ-310', patientId: 'PAT-005', patientName: 'Ghulam Rasool', consultationId: 'CON-1008', testName: 'Fasting Blood Sugar (FBS)', status: 'Pending', billingStatus: 'Unbilled', date: '2026-12-09' },
+      { orderId: 'REQ-309', patientId: 'PAT-017', patientName: 'Muhammad Ahmed', consultationId: '', testName: 'Chest X-Ray (PA View)', status: 'Pending', billingStatus: 'Unbilled', date: '2026-12-09' },
+    ];
+
+    it('validates LabInvoice with multi-order orderIds array and consultationId', () => {
+      const combinedInvoice = new LabInvoice({
+        invoiceId: 'LAB-INV-901',
+        patientName: 'Muhammad Ahmed',
+        patientId: 'PAT-017',
+        orderId: 'REQ-313',
+        orderIds: ['REQ-313', 'REQ-314', 'REQ-315'],
+        consultationId: 'CON-1008',
+        tests: [
+          { testCode: 'T-FBS', testName: 'Fasting Blood Sugar (FBS)', category: 'Biochemistry', price: 350 },
+          { testCode: 'T-CBC', testName: 'Complete Blood Count (CBC) with ESR', category: 'Hematology', price: 950 },
+          { testCode: 'T-UA', testName: 'Urine Routine Examination (Urine R/E)', category: 'Pathology', price: 450 },
+        ],
+        subtotal: 1750,
+        discount: 0,
+        totalAmount: 1750,
+        paidAmount: 1750,
+        balanceDue: 0,
+        paymentStatus: 'Paid',
+        paymentMethod: 'Cash',
+      });
+
+      expect(combinedInvoice.validateSync()).toBeUndefined();
+      expect(combinedInvoice.orderIds).toEqual(['REQ-313', 'REQ-314', 'REQ-315']);
+      expect(combinedInvoice.consultationId).toBe('CON-1008');
+    });
+
+    it('bundles same-consultation sibling orders sorted by orderId and respects unbilledOnly & status exclusions', () => {
+      const anchor = sampleOrders.find((o) => o.orderId === 'REQ-315');
+      const unbilledBundle = getSiblingLabOrders(anchor, sampleOrders, { unbilledOnly: true });
+      expect(unbilledBundle.map((o) => o.orderId)).toEqual(['REQ-313', 'REQ-314', 'REQ-315']);
+
+      const allActiveBundle = getSiblingLabOrders(anchor, sampleOrders, { unbilledOnly: false });
+      expect(allActiveBundle.map((o) => o.orderId)).toEqual(['REQ-311', 'REQ-313', 'REQ-314', 'REQ-315']);
+
+      const standalone = sampleOrders.find((o) => o.orderId === 'REQ-309');
+      expect(getSiblingLabOrders(standalone, sampleOrders, { unbilledOnly: true }).map((o) => o.orderId)).toEqual([
+        'REQ-309',
+      ]);
+    });
+
+    it('groups same-consultation orders into a batch while leaving standalone orders ungrouped', () => {
+      const activeOrders = sampleOrders.filter((o) => o.status !== 'Cancelled' && o.billingStatus !== 'Paid');
+      const groups = groupLabOrdersByBatch(activeOrders);
+
+      expect(groups).toHaveLength(3);
+      expect(groups[0].consultationId).toBe('CON-1008');
+      expect(groups[0].patientId).toBe('PAT-017');
+      expect(groups[0].isBatch).toBe(true);
+      expect(groups[0].orders.map((o) => o.orderId)).toEqual(['REQ-315', 'REQ-314', 'REQ-313']);
+
+      expect(groups[1].isBatch).toBe(false);
+      expect(groups[1].orders.map((o) => o.orderId)).toEqual(['REQ-310']);
+
+      expect(groups[2].isBatch).toBe(false);
+      expect(groups[2].orders.map((o) => o.orderId)).toEqual(['REQ-309']);
+    });
+
+    it('matches invoices by both legacy single orderId and multi-order orderIds case-insensitively', () => {
+      const multiInv = { orderId: 'REQ-313', orderIds: ['REQ-313', 'REQ-314', 'REQ-315'] };
+      expect(invoiceMatchesOrder(multiInv, 'req-314')).toBe(true);
+      expect(invoiceMatchesOrder(multiInv, 'REQ-315')).toBe(true);
+      expect(invoiceMatchesOrder(multiInv, 'REQ-999')).toBe(false);
+
+      const legacyInv = { orderId: 'REQ-201' };
+      expect(invoiceMatchesOrder(legacyInv, 'REQ-201')).toBe(true);
+      expect(invoiceMatchesOrder(legacyInv, 'REQ-202')).toBe(false);
+    });
+
+    it('computes accurate outstanding balance from catalog tariffs, combined batches, partial payments, and waived/hospital invoices', () => {
+      const singleOrder = {
+        orderId: 'REQ-315',
+        testName: 'Urine Routine Examination (Urine R/E)',
+        status: 'Completed',
+        billingStatus: 'Unbilled',
+      };
+      const singleResult = computeLabOutstandingBalance({
+        labOrder: singleOrder,
+        catalogTests: DEFAULT_DIAGNOSTIC_CATALOG,
+      });
+      expect(singleResult.isSettled).toBe(false);
+      expect(singleResult.amountDue).toBe(450);
+      expect(singleResult.totalBill).toBe(450);
+      expect(singleResult.invoiceStatus).toBe('Unpaid');
+
+      const batchOrders = [
+        { orderId: 'REQ-313', testName: 'Fasting Blood Sugar (FBS)', status: 'Completed', billingStatus: 'Unbilled' },
+        { orderId: 'REQ-314', testName: 'Complete Blood Count (CBC) with ESR', status: 'Completed', billingStatus: 'Unbilled' },
+        singleOrder,
+      ];
+      const batchResult = computeLabOutstandingBalance({
+        labOrder: singleOrder,
+        siblingUnbilledOrders: batchOrders,
+        catalogTests: DEFAULT_DIAGNOSTIC_CATALOG,
+      });
+      expect(batchResult.isSettled).toBe(false);
+      expect(batchResult.amountDue).toBe(1750);
+      expect(batchResult.totalBill).toBe(1750);
+      expect(batchResult.relatedOrderIds).toEqual(['REQ-313', 'REQ-314', 'REQ-315']);
+
+      const partialResult = computeLabOutstandingBalance({
+        labOrder: singleOrder,
+        invoice: {
+          orderId: 'REQ-313',
+          orderIds: ['REQ-313', 'REQ-314', 'REQ-315'],
+          totalAmount: 1750,
+          paidAmount: 750,
+          balanceDue: 1000,
+          paymentStatus: 'Partially Paid',
+        },
+      });
+      expect(partialResult.isSettled).toBe(false);
+      expect(partialResult.amountDue).toBe(1000);
+      expect(partialResult.totalBill).toBe(1750);
+      expect(partialResult.advancePaid).toBe(750);
+      expect(partialResult.invoiceStatus).toBe('Partially Paid');
+
+      const waivedResult = computeLabOutstandingBalance({
+        labOrder: singleOrder,
+        invoice: { orderId: 'REQ-315', totalAmount: 450, balanceDue: 0, paymentStatus: 'Waived' },
+      });
+      expect(waivedResult.isSettled).toBe(true);
+      expect(waivedResult.amountDue).toBe(0);
+
+      const hospitalPaidResult = computeLabOutstandingBalance({
+        labOrder: singleOrder,
+        hospitalInvoice: { invoiceId: 'HOSP-901', totalAmount: 450, paymentStatus: 'Paid' },
+      });
+      expect(hospitalPaidResult.isSettled).toBe(true);
+      expect(hospitalPaidResult.amountDue).toBe(0);
+    });
+
+    it('formats completed LabOrders with catalog parameter names and reference ranges for report emails', () => {
+      const formatted = formatLabReportEntries(
+        [
+          {
+            orderId: 'REQ-314',
+            testName: 'Complete Blood Count (CBC) with ESR',
+            specimenType: 'Whole Blood (EDTA)',
+            doctorName: 'Dr. Ayesha Siddiqui',
+            date: '2026-12-09',
+            processedBy: 'Zainab Bibi, Lab Technologist',
+            findings: 'All hematological indices normal.',
+            criticalAlert: false,
+            resultMetrics: {
+              hb: '14.2 g/dL',
+              esr: '12 mm/hr',
+            },
+          },
+          {
+            orderId: 'REQ-315',
+            testName: 'Urine Routine Examination (Urine R/E)',
+            specimenType: 'Midstream Urine',
+            findings: 'Clear specimen.',
+            resultMetrics: {
+              spgravity: '1.015',
+              findings: 'Should not duplicate findings row',
+            },
+          },
+        ],
+        DEFAULT_DIAGNOSTIC_CATALOG
+      );
+
+      expect(formatted).toHaveLength(2);
+      expect(formatted[0].metricRows).toEqual([
+        { name: 'Hemoglobin (Hb)', value: '14.2 g/dL', referenceRange: '13.5 - 17.5 (M), 12.0 - 15.5 (F) g/dL' },
+        { name: 'ESR (Westergren)', value: '12 mm/hr', referenceRange: '0 - 15 (M), 0 - 20 (F) mm/hr' },
+      ]);
+      expect(formatted[1].metricRows).toEqual([
+        { name: 'Specific Gravity', value: '1.015', referenceRange: '1.005 - 1.030' },
+      ]);
+    });
+
+    it('validates LabInvoice with walk-in patientDetails (phone, email, age, gender, cnic)', () => {
+      const walkInInvoice = new LabInvoice({
+        invoiceId: 'LAB-INV-902',
+        patientId: 'WALK-IN',
+        patientName: 'Tariq Mehmood',
+        patientDetails: {
+          phone: '0300-1234567',
+          email: 'Tariq@Example.com',
+          age: 34,
+          gender: 'Male',
+          cnic: '35202-1234567-1',
+        },
+        tests: [{ testCode: 'T-FBS', testName: 'Fasting Blood Sugar (FBS)', category: 'Biochemistry', price: 350 }],
+        subtotal: 350,
+        discount: 0,
+        totalAmount: 350,
+        paidAmount: 350,
+        balanceDue: 0,
+        paymentStatus: 'Paid',
+        paymentMethod: 'Cash',
+      });
+
+      expect(walkInInvoice.validateSync()).toBeUndefined();
+      expect(walkInInvoice.patientDetails.email).toBe('tariq@example.com');
+      expect(walkInInvoice.patientDetails.age).toBe(34);
+      expect(walkInInvoice.patientDetails.gender).toBe('Male');
+    });
+
+    it('validates walk-in LabOrder without registered Patient ObjectId and formats referring doctors cleanly', () => {
+      const walkInOrder = new LabOrder({
+        orderId: 'REQ-910',
+        patientId: 'WALK-IN',
+        patientName: 'Tariq Mehmood',
+        patientContact: {
+          phone: '0300-1234567',
+          email: 'Tariq@Example.com',
+          age: 34,
+          gender: 'Male',
+        },
+        doctorName: 'Walk-In / Self-Referred',
+        testName: 'Fasting Blood Sugar (FBS)',
+        specimenType: 'Fluoride Plasma',
+        status: 'Pending',
+        billingStatus: 'Paid',
+      });
+
+      expect(walkInOrder.validateSync()).toBeUndefined();
+      expect(walkInOrder.patientContact.email).toBe('tariq@example.com');
+
+      expect(formatReferringDoctor('Walk-In / Self-Referred')).toBe('Walk-In / Self-Referred');
+      expect(formatReferringDoctor('Dr. Ayesha Siddiqui')).toBe('Dr. Ayesha Siddiqui');
+      expect(formatReferringDoctor('Ayesha Siddiqui')).toBe('Dr. Ayesha Siddiqui');
+      expect(formatReferringDoctor('')).toBe('Referring Physician');
     });
   });
 });

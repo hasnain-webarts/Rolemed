@@ -4,9 +4,7 @@ import HospitalInvoice from '@/models/HospitalInvoice';
 import AuditLog from '@/models/AuditLog';
 
 describe('Comprehensive Hospital Billing Scenarios (IPD, OPD, Pharmacy, Lab, Routing)', () => {
-  // =========================================================================
   // 1. IPD (INPATIENT DEPARTMENT) SCENARIOS
-  // =========================================================================
   describe('IPD (Inpatient Stays & Ward Accommodations)', () => {
     const defaultPricing = {
       dailyBedRateGeneralWard: 1500,
@@ -112,9 +110,7 @@ describe('Comprehensive Hospital Billing Scenarios (IPD, OPD, Pharmacy, Lab, Rou
     });
   });
 
-  // =========================================================================
   // 2. OPD (OUTPATIENT DEPARTMENT) SCENARIOS
-  // =========================================================================
   describe('OPD (Doctor Consultations & Appointments)', () => {
     const defaultConsultationFee = 1000;
 
@@ -189,9 +185,7 @@ describe('Comprehensive Hospital Billing Scenarios (IPD, OPD, Pharmacy, Lab, Rou
     });
   });
 
-  // =========================================================================
   // 3. PHARMACY SCENARIOS & MULTI-DRUG ITEMIZATION
-  // =========================================================================
   describe('Pharmacy (Prescriptions & Multi-Drug Line Itemization)', () => {
     const formatDoctorName = (docName) => {
       if (!docName) return 'Doctor';
@@ -282,9 +276,7 @@ describe('Comprehensive Hospital Billing Scenarios (IPD, OPD, Pharmacy, Lab, Rou
     });
   });
 
-  // =========================================================================
   // 4. DIAGNOSTIC LABORATORY SCENARIOS
-  // =========================================================================
   describe('Diagnostic Laboratory (Test Orders & Priority Pricing)', () => {
     const processLabOrders = (labOrders, paidOrderIds = new Set(), billedRefIds = new Set()) => {
       return labOrders
@@ -327,9 +319,7 @@ describe('Comprehensive Hospital Billing Scenarios (IPD, OPD, Pharmacy, Lab, Rou
     });
   });
 
-  // =========================================================================
   // 5. MERGED VS SEPARATE ROUTING SCENARIOS
-  // =========================================================================
   describe('Hospital Department Billing Routing Matrix', () => {
     const evaluateRouting = (callerDept, config) => {
       const callerKey = callerDept.toLowerCase();
@@ -423,9 +413,7 @@ describe('Comprehensive Hospital Billing Scenarios (IPD, OPD, Pharmacy, Lab, Rou
     });
   });
 
-  // =========================================================================
   // 6. EMERGENCY CONTACT FORMATTING SAFETY (REACT CHILD CRASH PREVENTION)
-  // =========================================================================
   describe('Emergency Contact Safe Formatting (Prevent React Child Object Exception)', () => {
     const formatEmergencyContact = (contact, emergencyPhone = '') => {
       if (!contact && !emergencyPhone) return 'N/A';
@@ -466,9 +454,7 @@ describe('Comprehensive Hospital Billing Scenarios (IPD, OPD, Pharmacy, Lab, Rou
     });
   });
 
-  // =========================================================================
   // 7. INVOICE MODEL INTEGRATION & THERMAL RECEIPT CALCULATIONS
-  // =========================================================================
   describe('HospitalInvoice Model & Receipt Integrity', () => {
     it('creates an itemized hospital invoice containing IPD, OPD, Pharmacy, and Lab lines', () => {
       const invoice = new HospitalInvoice({

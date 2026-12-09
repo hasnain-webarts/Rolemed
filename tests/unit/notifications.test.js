@@ -250,6 +250,127 @@ describe('Omnichannel Notification System & Pakistani Messaging Suite', () => {
       expect(res.details).toContain('Simulated dispatch');
     });
 
+    it('renders Partially Paid breakdown, combined order IDs, never shows Rs. 0 on LAB_PAYMENT_PENDING, and ensures inline white header contrast', () => {
+      const zeroDueContent = generateNotificationContent('LAB_PAYMENT_PENDING', {
+        orderId: 'REQ-315',
+        patientName: 'Muhammad Ahmed',
+        testName: 'Urine Routine Examination (Urine R/E)',
+        amountDue: 0,
+      });
+      expect(zeroDueContent.html).not.toContain('Rs. 0');
+      expect(zeroDueContent.html).toContain('Pending Fee (Confirm at Lab Counter)');
+      expect(zeroDueContent.html).toContain('style="margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.5px; color: #ffffff;"');
+
+      const partialContent = generateNotificationContent('LAB_PAYMENT_PENDING', {
+        orderId: 'REQ-315',
+        patientName: 'Muhammad Ahmed',
+        testName: 'Urine Routine Examination (Urine R/E)',
+        amountDue: 1000,
+        totalBill: 1750,
+        advancePaid: 750,
+        invoiceStatus: 'Partially Paid',
+        consultationId: 'CON-1008',
+        relatedOrderIds: ['REQ-313', 'REQ-314', 'REQ-315'],
+      });
+      expect(partialContent.html).toContain('Rs. 1,000');
+      expect(partialContent.html).toContain('Total Bill:');
+      expect(partialContent.html).toContain('Rs. 1,750');
+      expect(partialContent.html).toContain('Advance Paid: Rs. 750');
+      expect(partialContent.html).toContain('Included Orders (CON-1008):');
+      expect(partialContent.html).toContain('REQ-313, REQ-314, REQ-315');
+      expect(partialContent.html).toContain('Invoice Status:</strong> Partially Paid');
+    });
+
+    it('uses laboratory desk / reception wording instead of removed patient portal references', () => {
+      const ready = generateNotificationContent('LAB_REPORT_READY', {
+        orderId: 'REQ-315',
+        patientName: 'Muhammad Ahmed',
+        testName: 'Urine R/E',
+      });
+      expect(ready.message.toLowerCase()).not.toContain('patient portal');
+      expect(ready.html.toLowerCase()).not.toContain('patient portal');
+
+      const rescheduled = generateNotificationContent('APPOINTMENT_RESCHEDULED', {
+        appointmentId: 'APT-201',
+        patientName: 'Muhammad Ahmed',
+        doctorName: 'Dr. Ayesha Siddiqui',
+        date: '2026-12-10',
+      });
+      expect(rescheduled.message.toLowerCase()).not.toContain('login');
+    });
+
+    it('renders full structured parameter table, critical alert, invoice ref, and multi-report cards for LAB_REPORT_READY', () => {
+      const fullContent = generateNotificationContent('LAB_REPORT_READY', {
+        orderId: 'REQ-313, REQ-314',
+        patientName: 'Muhammad Ahmed',
+        testName: 'Fasting Blood Sugar (FBS), Complete Blood Count (CBC) with ESR',
+        invoiceId: 'LAB-INV-713',
+        reports: [
+          {
+            orderId: 'REQ-313',
+            testName: 'Fasting Blood Sugar (FBS)',
+            specimenType: 'Fluoride Plasma',
+            processedBy: 'Zainab Bibi, Lab Technologist',
+            findings: 'Within normal fasting glycemic limits.',
+            criticalAlert: false,
+            metricRows: [
+              { name: 'Fasting Glucose', value: '91 mg/dL', referenceRange: '70 - 99 mg/dL' },
+            ],
+          },
+          {
+            orderId: 'REQ-314',
+            testName: 'Complete Blood Count (CBC) with ESR',
+            specimenType: 'Whole Blood (EDTA)',
+            processedBy: 'Zainab Bibi, Lab Technologist',
+            findings: 'Mild leukocytosis noted; clinical correlation advised.',
+            criticalAlert: true,
+            metricRows: [
+              { name: 'Hemoglobin (Hb)', value: '14.2 g/dL', referenceRange: '13.5 - 17.5 (M)' },
+              { name: 'Total Leukocyte Count (WBC)', value: '14.5 K/µL', referenceRange: '4.0 - 11.0 K/µL' },
+            ],
+          },
+        ],
+      });
+
+      expect(fullContent.title).toContain('Official Diagnostic Lab Reports Verified (2 Tests');
+      expect(fullContent.message).toContain('settled');
+      expect(fullContent.message).toContain('Findings Summary:');
+      expect(fullContent.html).toContain('Paid &amp; Settled');
+      expect(fullContent.html).toContain('Invoice: LAB-INV-713');
+      expect(fullContent.html).toContain('Hemoglobin (Hb)');
+      expect(fullContent.html).toContain('14.2 g/dL');
+      expect(fullContent.html).toContain('13.5 - 17.5 (M)');
+      expect(fullContent.html).toContain('Mild leukocytosis noted');
+      expect(fullContent.html).toContain('CRITICAL CLINICAL ALERT');
+    });
+
+    it('renders booking & receipt details cleanly for LAB_ORDER_CONFIRMED', () => {
+      const confirmContent = generateNotificationContent('LAB_ORDER_CONFIRMED', {
+        invoiceId: 'LAB-INV-901',
+        orderIds: ['REQ-901', 'REQ-902'],
+        patientName: 'Tariq Mehmood',
+        tests: [
+          { testName: 'Fasting Blood Sugar (FBS)', price: 350 },
+          { testName: 'Urine Routine Examination (Urine R/E)', price: 450 },
+        ],
+        totalAmount: 800,
+        paidAmount: 800,
+        balanceDue: 0,
+        paymentStatus: 'Paid',
+        paymentMethod: 'Cash',
+      });
+
+      expect(confirmContent.title).toContain('LAB-INV-901');
+      expect(confirmContent.title).toContain('REQ-901, REQ-902');
+      expect(confirmContent.message).toContain('Tariq Mehmood');
+      expect(confirmContent.message).toContain('Rs. 800');
+      expect(confirmContent.html).toContain('style="margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.5px; color: #ffffff;"');
+      expect(confirmContent.html).toContain('Diagnostic Test Booking Confirmed');
+      expect(confirmContent.html).toContain('Fasting Blood Sugar (FBS)');
+      expect(confirmContent.html).toContain('Urine Routine Examination (Urine R/E)');
+      expect(confirmContent.html).toContain('automatically emailed');
+    });
+
     it('skips WhatsApp delivery gracefully on invalid phone number', async () => {
       const res = await sendWhatsAppDelivery({
         phone: 'invalid-number',

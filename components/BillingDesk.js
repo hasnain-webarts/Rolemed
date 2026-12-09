@@ -26,7 +26,6 @@ import {
   Split,
   ChevronRight,
   FileText,
-  Sparkles,
   Users,
 } from "lucide-react";
 
@@ -510,7 +509,7 @@ export default function BillingDesk({
                 {/* Desk Policy Badge */}
                 {deskConfig.mode === "merged" && deskConfig.isFinal ? (
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-emerald-600" />
+                    <FileText className="w-3 h-3 text-emerald-600" />
                     <span>Final Billing Desk (Consolidated)</span>
                   </span>
                 ) : deskConfig.mode === "merged" ? (

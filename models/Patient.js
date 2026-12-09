@@ -101,7 +101,7 @@ const PatientSchema = new mongoose.Schema(
   }
 );
 
-// Static method to auto-generate next sequential PAT-xxx ID with atomic collision protection (RM-DATA-003)
+// Static method to auto-generate next sequential PAT-xxx ID with atomic collision protection
 PatientSchema.statics.generateNextPatientId = async function () {
   try {
     const lastPatient = await this.findOne({ patientId: /^PAT-\d+$/ })

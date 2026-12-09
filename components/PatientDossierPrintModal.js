@@ -20,7 +20,7 @@ import {
   Clock,
   ShieldCheck,
   Loader2,
-  Sparkles,
+  Layers,
 } from "lucide-react";
 
 function getPresetSections(presetName) {
@@ -288,7 +288,7 @@ export default function PatientDossierPrintModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-slate-500 mr-1 flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 text-primary" />
+                <Layers className="w-3.5 h-3.5 text-primary" />
                 <span>Presets:</span>
               </span>
               {[

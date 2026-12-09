@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
 import {
@@ -23,6 +23,12 @@ import {
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
+import {
+  matchDiagnosticTest,
+  buildInitialMetricValues,
+  buildCatalogSubmission,
+  groupLabOrdersByBatch,
+} from '@/lib/labCatalogUtils';
 
 export default function TestRequests() {
   const { data: session } = useSession();
@@ -46,6 +52,8 @@ export default function TestRequests() {
   // Processing & Results Modal State
   const [processingReq, setProcessingReq] = useState(null);
   const [viewingReq, setViewingReq] = useState(null);
+  const [catalogTests, setCatalogTests] = useState([]);
+  const [dynamicMetrics, setDynamicMetrics] = useState({});
 
   // Diagnostic sub-parameters state
   // CBC
@@ -72,20 +80,27 @@ export default function TestRequests() {
   const [generalFindings, setGeneralFindings] = useState('');
   const [isCritical, setIsCritical] = useState(false);
 
-  // Fetch Test Requests with Cache Elimination
+  // Fetch Test Requests & Diagnostic Catalog with Cache Elimination
   useEffect(() => {
     let ignore = false;
     async function loadTestRequests() {
       setLoading(true);
       try {
-        const res = await fetch('/api/lab-orders?limit=150', { cache: 'no-store' });
-        const data = await res.json();
+        const [ordersRes, catalogRes] = await Promise.all([
+          fetch('/api/lab-orders?limit=150', { cache: 'no-store' }),
+          fetch('/api/lab/tests', { cache: 'no-store' }).catch(() => null),
+        ]);
+        const data = await ordersRes.json();
+        const catalogData = catalogRes ? await catalogRes.json().catch(() => null) : null;
         if (!ignore) {
           if (data.success) {
             setOrders(data.labOrders || []);
             if (data.stats) {
               setStats(data.stats);
             }
+          }
+          if (catalogData?.success && Array.isArray(catalogData.tests)) {
+            setCatalogTests(catalogData.tests);
           }
         }
       } catch (err) {
@@ -111,6 +126,13 @@ export default function TestRequests() {
     setProcessingReq(req);
     setIsCritical(Boolean(req.criticalAlert));
     setGeneralFindings(req.findings || '');
+
+    const matched = matchDiagnosticTest(req.testName, catalogTests);
+    if (matched && Array.isArray(matched.metrics) && matched.metrics.length > 0) {
+      setDynamicMetrics(buildInitialMetricValues(matched.metrics, req.resultMetrics || {}));
+    } else {
+      setDynamicMetrics({});
+    }
 
     const metrics = req.resultMetrics || {};
     setHb(metrics.hb || '');
@@ -220,6 +242,15 @@ export default function TestRequests() {
     }
   };
 
+  // Resolve matching catalog test & its defined parameters
+  const rawCatalogMatch = processingReq
+    ? matchDiagnosticTest(processingReq.testName, catalogTests)
+    : null;
+  const matchedCatalogTest =
+    rawCatalogMatch && Array.isArray(rawCatalogMatch.metrics) && rawCatalogMatch.metrics.length > 0
+      ? rawCatalogMatch
+      : null;
+
   // Submit Structured Lab Results & Finalize (Advances -> Completed)
   const handleProcessSubmit = async (e) => {
     e.preventDefault();
@@ -229,39 +260,46 @@ export default function TestRequests() {
     setErrorMsg('');
 
     let resultString = '';
-    const metrics = {};
-    const testNameLower = (processingReq.testName || '').toLowerCase();
+    let metrics = {};
 
-    if (testNameLower.includes('cbc') || testNameLower.includes('blood count')) {
-      metrics.hb = hb ? `${hb} g/dL` : '';
-      metrics.wbc = wbc ? `${wbc} K/µL` : '';
-      metrics.rbc = rbc ? `${rbc} M/µL` : '';
-      metrics.platelets = platelets ? `${platelets} K/µL` : '';
-      resultString = `CBC Summary: Hb: ${hb || 'N/A'} g/dL (Ref: 13.5-17.5), WBC: ${wbc || 'N/A'} K/µL (Ref: 4.0-11.0), Platelets: ${platelets || 'N/A'} K/µL (Ref: 150-450). ${generalFindings}`;
-    } else if (testNameLower.includes('fbs') || testNameLower.includes('sugar') || testNameLower.includes('glucose')) {
-      metrics.glucose = glucose ? `${glucose} mg/dL` : '';
-      resultString = `Fasting Blood Glucose: ${glucose || 'N/A'} mg/dL (Reference Range: 70-99 mg/dL). ${generalFindings}`;
-    } else if (testNameLower.includes('hba1c')) {
-      metrics.hba1c = hba1c ? `${hba1c}%` : '';
-      resultString = `Glycated Hemoglobin (HbA1c): ${hba1c || 'N/A'}% (Normal: <5.7%, Prediabetic: 5.7-6.4%). ${generalFindings}`;
-    } else if (testNameLower.includes('lipid')) {
-      metrics.cholesterol = cholesterol ? `${cholesterol} mg/dL` : '';
-      metrics.triglycerides = triglycerides ? `${triglycerides} mg/dL` : '';
-      metrics.hdl = hdl ? `${hdl} mg/dL` : '';
-      metrics.ldl = ldl ? `${ldl} mg/dL` : '';
-      resultString = `Lipid Profile: Total Chol: ${cholesterol || 'N/A'} mg/dL (<200), Trig: ${triglycerides || 'N/A'} mg/dL (<150), HDL: ${hdl || 'N/A'} mg/dL, LDL: ${ldl || 'N/A'} mg/dL. ${generalFindings}`;
-    } else if (testNameLower.includes('lft') || testNameLower.includes('liver')) {
-      metrics.alt = alt ? `${alt} U/L` : '';
-      metrics.ast = ast ? `${ast} U/L` : '';
-      metrics.bilirubin = bilirubin ? `${bilirubin} mg/dL` : '';
-      resultString = `LFT Panel: ALT/SGPT: ${alt || 'N/A'} U/L (7-56), AST: ${ast || 'N/A'} U/L (10-40), Total Bilirubin: ${bilirubin || 'N/A'} mg/dL (0.2-1.2). ${generalFindings}`;
-    } else if (testNameLower.includes('rft') || testNameLower.includes('renal') || testNameLower.includes('kft')) {
-      metrics.creatinine = creatinine ? `${creatinine} mg/dL` : '';
-      metrics.bun = bun ? `${bun} mg/dL` : '';
-      resultString = `RFT Panel: Creatinine: ${creatinine || 'N/A'} mg/dL (0.7-1.3), BUN: ${bun || 'N/A'} mg/dL (7-20). ${generalFindings}`;
+    if (matchedCatalogTest) {
+      const compiled = buildCatalogSubmission(matchedCatalogTest, dynamicMetrics, generalFindings);
+      metrics = compiled.metrics;
+      resultString = compiled.resultString;
     } else {
-      resultString = generalFindings || 'Diagnostic examination completed within expected clinical limits.';
-      metrics.findings = generalFindings;
+      const testNameLower = (processingReq.testName || '').toLowerCase();
+
+      if (testNameLower.includes('cbc') || testNameLower.includes('blood count')) {
+        metrics.hb = hb ? `${hb} g/dL` : '';
+        metrics.wbc = wbc ? `${wbc} K/µL` : '';
+        metrics.rbc = rbc ? `${rbc} M/µL` : '';
+        metrics.platelets = platelets ? `${platelets} K/µL` : '';
+        resultString = `CBC Summary: Hb: ${hb || 'N/A'} g/dL (Ref: 13.5-17.5), WBC: ${wbc || 'N/A'} K/µL (Ref: 4.0-11.0), Platelets: ${platelets || 'N/A'} K/µL (Ref: 150-450). ${generalFindings}`;
+      } else if (testNameLower.includes('fbs') || testNameLower.includes('sugar') || testNameLower.includes('glucose')) {
+        metrics.glucose = glucose ? `${glucose} mg/dL` : '';
+        resultString = `Fasting Blood Glucose: ${glucose || 'N/A'} mg/dL (Reference Range: 70-99 mg/dL). ${generalFindings}`;
+      } else if (testNameLower.includes('hba1c')) {
+        metrics.hba1c = hba1c ? `${hba1c}%` : '';
+        resultString = `Glycated Hemoglobin (HbA1c): ${hba1c || 'N/A'}% (Normal: <5.7%, Prediabetic: 5.7-6.4%). ${generalFindings}`;
+      } else if (testNameLower.includes('lipid')) {
+        metrics.cholesterol = cholesterol ? `${cholesterol} mg/dL` : '';
+        metrics.triglycerides = triglycerides ? `${triglycerides} mg/dL` : '';
+        metrics.hdl = hdl ? `${hdl} mg/dL` : '';
+        metrics.ldl = ldl ? `${ldl} mg/dL` : '';
+        resultString = `Lipid Profile: Total Chol: ${cholesterol || 'N/A'} mg/dL (<200), Trig: ${triglycerides || 'N/A'} mg/dL (<150), HDL: ${hdl || 'N/A'} mg/dL, LDL: ${ldl || 'N/A'} mg/dL. ${generalFindings}`;
+      } else if (testNameLower.includes('lft') || testNameLower.includes('liver')) {
+        metrics.alt = alt ? `${alt} U/L` : '';
+        metrics.ast = ast ? `${ast} U/L` : '';
+        metrics.bilirubin = bilirubin ? `${bilirubin} mg/dL` : '';
+        resultString = `LFT Panel: ALT/SGPT: ${alt || 'N/A'} U/L (7-56), AST: ${ast || 'N/A'} U/L (10-40), Total Bilirubin: ${bilirubin || 'N/A'} mg/dL (0.2-1.2). ${generalFindings}`;
+      } else if (testNameLower.includes('rft') || testNameLower.includes('renal') || testNameLower.includes('kft')) {
+        metrics.creatinine = creatinine ? `${creatinine} mg/dL` : '';
+        metrics.bun = bun ? `${bun} mg/dL` : '';
+        resultString = `RFT Panel: Creatinine: ${creatinine || 'N/A'} mg/dL (0.7-1.3), BUN: ${bun || 'N/A'} mg/dL (7-20). ${generalFindings}`;
+      } else {
+        resultString = generalFindings || 'Diagnostic examination completed within expected clinical limits.';
+        metrics.findings = generalFindings;
+      }
     }
 
     try {
@@ -330,7 +368,9 @@ export default function TestRequests() {
     });
   }, [orders, activeTab, searchQuery]);
 
-  // Determine which parameter form inputs to display
+  const groupedRequests = groupLabOrdersByBatch(filteredRequests);
+
+  // Fallback: determine which legacy hardcoded parameter form inputs to display
   const testCategory = useMemo(() => {
     if (!processingReq) return 'general';
     const name = (processingReq.testName || '').toLowerCase();
@@ -537,168 +577,223 @@ export default function TestRequests() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-variant/10">
-                  {filteredRequests.map((req) => (
-                    <tr key={req.orderId || req._id} className="hover:bg-surface-container/30 transition-colors">
-                      <td className="p-3.5 font-mono font-bold text-primary">
-                        {req.orderId}
-                        {req.criticalAlert && (
-                          <span className="block mt-0.5 text-[10px] text-rose-500 font-bold flex items-center gap-0.5">
-                            <AlertTriangle className="w-3 h-3 shrink-0" />
-                            CRITICAL
-                          </span>
+                  {groupedRequests.map((group) => {
+                    const unbilledBatchOrders = group.orders.filter(
+                      (o) =>
+                        o.billingStatus !== 'Paid' &&
+                        o.status !== 'Cancelled' &&
+                        o.status !== 'Specimen Rejected'
+                    );
+
+                    return (
+                      <Fragment key={group.groupKey}>
+                        {group.isBatch && (
+                          <tr className="bg-primary/5 border-t border-primary/20">
+                            <td colSpan="8" className="px-3.5 py-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                  <span className="px-2 py-0.5 rounded-md bg-primary/15 text-primary font-mono font-bold">
+                                    {group.consultationId}
+                                  </span>
+                                  <span className="font-bold text-on-surface">{group.patientName}</span>
+                                  <span className="text-outline font-mono text-[10px]">({group.patientId})</span>
+                                  <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface font-semibold text-[10px]">
+                                    {group.orders.length} Tests in Same Consultation
+                                  </span>
+                                  <span className="text-outline text-[10px]">
+                                    {group.doctorName || 'Consultant'} • {group.date}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {unbilledBatchOrders.length > 0 ? (
+                                    <Link
+                                      href={`/dashboard/lab-technician/billing?consultationId=${encodeURIComponent(group.consultationId)}&patientId=${encodeURIComponent(group.patientId)}&orderIds=${encodeURIComponent(unbilledBatchOrders.map((o) => o.orderId).join(','))}`}
+                                      className="cursor-pointer px-3 py-1 rounded-xl bg-primary text-on-primary font-bold hover:opacity-90 text-[11px] transition-all flex items-center gap-1.5 shadow-xs"
+                                    >
+                                      <Receipt className="w-3 h-3" />
+                                      Bill All {unbilledBatchOrders.length} Tests Together
+                                    </Link>
+                                  ) : (
+                                    <Link
+                                      href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(group.orders[0].orderId)}&patientId=${encodeURIComponent(group.patientId)}`}
+                                      className="cursor-pointer px-3 py-1 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-bold hover:bg-emerald-500/20 text-[11px] transition-all flex items-center gap-1.5"
+                                    >
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      All Paid / View Receipt
+                                    </Link>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
                         )}
-                      </td>
 
-                      <td className="p-3.5">
-                        <span className="font-bold text-on-surface">{req.patientName}</span>
-                        <span className="block text-[10px] text-outline font-mono">{req.patientId}</span>
-                      </td>
+                        {group.orders.map((req) => (
+                          <tr key={req.orderId || req._id} className="hover:bg-surface-container/30 transition-colors">
+                            <td className={`p-3.5 font-mono font-bold text-primary ${group.isBatch ? 'border-l-2 border-l-primary/40' : ''}`}>
+                              {req.orderId}
+                              {req.criticalAlert && (
+                                <span className="block mt-0.5 text-[10px] text-rose-500 font-bold flex items-center gap-0.5">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  CRITICAL
+                                </span>
+                              )}
+                            </td>
 
-                      <td className="p-3.5">
-                        <span className="font-semibold text-on-surface">{req.testName}</span>
-                        <span className="block text-[10px] text-outline">Date: {req.date}</span>
-                      </td>
+                            <td className="p-3.5">
+                              <span className="font-bold text-on-surface">{req.patientName}</span>
+                              <span className="block text-[10px] text-outline font-mono">{req.patientId}</span>
+                            </td>
 
-                      <td className="p-3.5">
-                        <span className="text-on-surface font-medium">{req.doctorName || 'Dr. Sarah Johnson'}</span>
-                        {req.consultationId && (
-                          <span className="block text-[10px] text-outline font-mono">{req.consultationId}</span>
-                        )}
-                      </td>
+                            <td className="p-3.5">
+                              <span className="font-semibold text-on-surface">{req.testName}</span>
+                              <span className="block text-[10px] text-outline">Date: {req.date}</span>
+                            </td>
 
-                      <td className="p-3.5">
-                        <span className="px-2 py-0.5 rounded-md bg-surface-container/60 text-outline font-medium text-[11px]">
-                          {req.specimenType || 'Blood'}
-                        </span>
-                      </td>
+                            <td className="p-3.5">
+                              <span className="text-on-surface font-medium">{req.doctorName || 'Attending Physician'}</span>
+                              {req.consultationId && (
+                                <span className="block text-[10px] text-outline font-mono">{req.consultationId}</span>
+                              )}
+                            </td>
 
-                      <td className="p-3.5 text-center">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${req.priority === 'Emergency'
-                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                            : req.priority === 'Urgent'
-                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                              : 'bg-surface-container text-outline'
-                            }`}
-                        >
-                          {req.priority}
-                        </span>
-                      </td>
+                            <td className="p-3.5">
+                              <span className="px-2 py-0.5 rounded-md bg-surface-container/60 text-outline font-medium text-[11px]">
+                                {req.specimenType || 'Blood'}
+                              </span>
+                            </td>
 
-                      <td className="p-3.5 text-center">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${req.status === 'Completed'
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                            : req.status === 'In Progress'
-                              ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
-                              : req.status === 'Specimen Rejected'
-                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30'
-                                : req.status === 'Recollection Requested'
-                                  ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30'
-                                  : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                            }`}
-                          title={req.rejectionReason || ''}
-                        >
-                          {req.status}
-                        </span>
-                      </td>
-
-                      <td className="p-3.5 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          {req.status === 'Pending' && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleCollectSpecimen(req)}
-                                className="cursor-pointer px-2.5 py-1.5 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold hover:bg-blue-500/20 text-[11px] transition-all flex items-center gap-1"
-                              >
-                                <Play className="w-3 h-3" />
-                                Collect Specimen
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRejectSpecimen(req)}
-                                className="cursor-pointer px-2 py-1.5 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[11px] font-semibold transition-all flex items-center gap-1"
-                                title="Reject compromised specimen"
-                              >
-                                <X className="w-3 h-3" />
-                                Reject
-                              </button>
-                            </>
-                          )}
-
-                          {req.status === 'In Progress' && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => openProcessingModal(req)}
-                                className="cursor-pointer px-3 py-1.5 rounded-xl bg-primary text-on-primary font-bold hover:opacity-90 text-[11px] transition-all flex items-center gap-1 shadow-xs"
-                              >
-                                <Activity className="w-3 h-3" />
-                                Enter Results
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRejectSpecimen(req)}
-                                className="cursor-pointer px-2 py-1.5 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[11px] font-semibold transition-all flex items-center gap-1"
-                                title="Reject compromised specimen"
-                              >
-                                <X className="w-3 h-3" />
-                                Reject
-                              </button>
-                            </>
-                          )}
-
-                          {req.status === 'Specimen Rejected' && (
-                            <button
-                              type="button"
-                              onClick={() => handleRequestRecollection(req)}
-                              className="cursor-pointer px-2.5 py-1.5 rounded-xl bg-purple-500/15 text-purple-600 dark:text-purple-400 hover:bg-purple-500/25 text-[11px] font-bold transition-all flex items-center gap-1"
-                              title="Request Recollection"
-                            >
-                              <RefreshCw className="w-3 h-3" />
-                              Order Recollection
-                            </button>
-                          )}
-
-                          {req.status === 'Pending' && (
-                            <button
-                              type="button"
-                              onClick={() => openProcessingModal(req)}
-                              className="cursor-pointer px-2.5 py-1.5 rounded-xl border border-outline-variant/30 text-outline font-semibold hover:bg-surface-container text-[11px] transition-all"
-                            >
-                              Fast-Track
-                            </button>
-                          )}
-
-                          {req.status === 'Completed' && (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setViewingReq(req)}
-                                className="cursor-pointer px-2.5 py-1.5 rounded-xl border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container text-[11px] font-semibold flex items-center gap-1"
-                              >
-                                <Eye className="w-3 h-3" />
-                                View Findings
-                              </button>
-                              <Link
-                                href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(req.orderId || req._id)}&patientId=${encodeURIComponent(req.patientId || '')}`}
-                                className={`cursor-pointer px-2.5 py-1.5 rounded-xl font-bold text-[11px] transition-all flex items-center gap-1 shadow-xs ${req.billingStatus === 'Paid'
-                                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
-                                  : req.billingStatus === 'Advance Paid'
-                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25'
-                                    : 'bg-primary text-on-primary hover:opacity-90'
+                            <td className="p-3.5 text-center">
+                              <span
+                                className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${req.priority === 'Emergency'
+                                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                  : req.priority === 'Urgent'
+                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                    : 'bg-surface-container text-outline'
                                   }`}
                               >
-                                <Receipt className="w-3 h-3" />
-                                {req.billingStatus === 'Paid' ? 'Paid / Receipt' : req.billingStatus === 'Advance Paid' ? 'Settle Balance' : 'Settle / Bill Test'}
-                              </Link>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                                {req.priority}
+                              </span>
+                            </td>
+
+                            <td className="p-3.5 text-center">
+                              <span
+                                className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${req.status === 'Completed'
+                                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                  : req.status === 'In Progress'
+                                    ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                                    : req.status === 'Specimen Rejected'
+                                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30'
+                                      : req.status === 'Recollection Requested'
+                                        ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30'
+                                        : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                  }`}
+                                title={req.rejectionReason || ''}
+                              >
+                                {req.status}
+                              </span>
+                            </td>
+
+                            <td className="p-3.5 text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                {req.status === 'Pending' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCollectSpecimen(req)}
+                                      className="cursor-pointer px-2.5 py-1.5 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold hover:bg-blue-500/20 text-[11px] transition-all flex items-center gap-1"
+                                    >
+                                      <Play className="w-3 h-3" />
+                                      Collect Specimen
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRejectSpecimen(req)}
+                                      className="cursor-pointer px-2 py-1.5 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[11px] font-semibold transition-all flex items-center gap-1"
+                                      title="Reject compromised specimen"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      Reject
+                                    </button>
+                                  </>
+                                )}
+
+                                {req.status === 'In Progress' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openProcessingModal(req)}
+                                      className="cursor-pointer px-3 py-1.5 rounded-xl bg-primary text-on-primary font-bold hover:opacity-90 text-[11px] transition-all flex items-center gap-1 shadow-xs"
+                                    >
+                                      <Activity className="w-3 h-3" />
+                                      Enter Results
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRejectSpecimen(req)}
+                                      className="cursor-pointer px-2 py-1.5 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[11px] font-semibold transition-all flex items-center gap-1"
+                                      title="Reject compromised specimen"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      Reject
+                                    </button>
+                                  </>
+                                )}
+
+                                {req.status === 'Specimen Rejected' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRequestRecollection(req)}
+                                    className="cursor-pointer px-2.5 py-1.5 rounded-xl bg-purple-500/15 text-purple-600 dark:text-purple-400 hover:bg-purple-500/25 text-[11px] font-bold transition-all flex items-center gap-1"
+                                    title="Request Recollection"
+                                  >
+                                    <RefreshCw className="w-3 h-3" />
+                                    Order Recollection
+                                  </button>
+                                )}
+
+                                {req.status === 'Pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openProcessingModal(req)}
+                                    className="cursor-pointer px-2.5 py-1.5 rounded-xl border border-outline-variant/30 text-outline font-semibold hover:bg-surface-container text-[11px] transition-all"
+                                  >
+                                    Fast-Track
+                                  </button>
+                                )}
+
+                                {req.status === 'Completed' && (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setViewingReq(req)}
+                                      className="cursor-pointer px-2.5 py-1.5 rounded-xl border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container text-[11px] font-semibold flex items-center gap-1"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      View Findings
+                                    </button>
+                                    <Link
+                                      href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(req.orderId || req._id)}&patientId=${encodeURIComponent(req.patientId || '')}${req.consultationId ? `&consultationId=${encodeURIComponent(req.consultationId)}` : ''}`}
+                                      className={`cursor-pointer px-2.5 py-1.5 rounded-xl font-bold text-[11px] transition-all flex items-center gap-1 shadow-xs ${req.billingStatus === 'Paid'
+                                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
+                                        : req.billingStatus === 'Advance Paid'
+                                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25'
+                                          : 'bg-primary text-on-primary hover:opacity-90'
+                                        }`}
+                                    >
+                                      <Receipt className="w-3 h-3" />
+                                      {req.billingStatus === 'Paid' ? 'Paid / Receipt' : req.billingStatus === 'Advance Paid' ? 'Settle Balance' : 'Settle / Bill Test'}
+                                    </Link>
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </Fragment>
+                    );
+                  })}
 
                   {filteredRequests.length === 0 && (
                     <tr>
@@ -740,7 +835,7 @@ export default function TestRequests() {
                     <span className="font-mono font-bold text-primary mr-2">{processingReq.orderId}</span>
                     <span className="font-bold text-on-surface text-sm">{processingReq.patientName}</span>
                     <p className="text-[10px] text-outline mt-0.5">
-                      {processingReq.testName} • Referred by {processingReq.doctorName || 'Dr. Sarah Johnson'}
+                      {processingReq.testName} • Referred by {processingReq.doctorName || 'Attending Physician'}
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-primary/10 text-primary font-bold text-[10px]">
@@ -748,8 +843,82 @@ export default function TestRequests() {
                   </span>
                 </div>
 
-                {/* Dynamic Parameter Forms Based on Test Category */}
-                {testCategory === 'cbc' && (
+                {/* Dynamic Catalog Parameters (Primary) or Fallback Hardcoded Forms */}
+                {matchedCatalogTest && (
+                  <div className="space-y-3 bg-surface-container/20 p-4 rounded-xl border border-outline-variant/10">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-outline uppercase tracking-wider">
+                        {matchedCatalogTest.testName} Parameters
+                      </span>
+                      {matchedCatalogTest.testCode && (
+                        <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary font-mono font-bold text-[10px]">
+                          {matchedCatalogTest.testCode}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`grid gap-3 ${
+                        matchedCatalogTest.metrics.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                      }`}
+                    >
+                      {matchedCatalogTest.metrics.map((m) => {
+                        const hasRef = Boolean(m.referenceRange);
+                        const hasUnit = Boolean(m.unit);
+                        const refAlreadyIncludesUnit =
+                          hasRef && hasUnit && m.referenceRange.toLowerCase().includes(m.unit.toLowerCase());
+                        const hintText = hasRef
+                          ? `[Ref: ${m.referenceRange}${hasUnit && !refAlreadyIncludesUnit ? ` ${m.unit}` : ''}]`
+                          : hasUnit
+                            ? `[Unit: ${m.unit}]`
+                            : '';
+
+                        return (
+                          <div key={m.key}>
+                            <label className="block text-[10px] text-outline font-semibold mb-1">
+                              {m.name} {hintText}
+                              {m.isRequired === false && (
+                                <span className="ml-1 text-outline/70 font-normal">(Optional)</span>
+                              )}
+                            </label>
+                            {m.fieldType === 'select' && Array.isArray(m.options) && m.options.length > 0 ? (
+                              <select
+                                value={dynamicMetrics[m.key] ?? ''}
+                                onChange={(e) =>
+                                  setDynamicMetrics((prev) => ({ ...prev, [m.key]: e.target.value }))
+                                }
+                                className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:outline-none"
+                              >
+                                <option value="">Select {m.name}...</option>
+                                {m.options.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                inputMode={m.fieldType === 'number' ? 'decimal' : 'text'}
+                                value={dynamicMetrics[m.key] ?? ''}
+                                onChange={(e) =>
+                                  setDynamicMetrics((prev) => ({ ...prev, [m.key]: e.target.value }))
+                                }
+                                placeholder={
+                                  m.referenceRange ? `Ref: ${m.referenceRange}` : `Enter ${m.name}...`
+                                }
+                                className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:outline-none"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {!matchedCatalogTest && (
+                  <>
+                    {testCategory === 'cbc' && (
                   <div className="space-y-3 bg-surface-container/20 p-4 rounded-xl border border-outline-variant/10">
                     <span className="text-[11px] font-bold text-outline uppercase tracking-wider block">
                       Complete Blood Count (CBC) Panel
@@ -984,6 +1153,8 @@ export default function TestRequests() {
                     </div>
                   </div>
                 )}
+                  </>
+                )}
 
                 {/* General Clinical Findings & Pathologist Impression */}
                 <div className="space-y-2">
@@ -1091,21 +1262,26 @@ export default function TestRequests() {
                   </p>
                 </div>
 
-                {viewingReq.resultMetrics && Object.keys(viewingReq.resultMetrics).length > 0 && (
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] font-bold text-outline uppercase tracking-wider block">
-                      Recorded Clinical Metrics
-                    </span>
-                    <div className="grid grid-cols-2 gap-2">
-                      {Object.entries(viewingReq.resultMetrics).map(([key, val]) => (
-                        <div key={key} className="p-2 rounded-lg bg-surface-container/20 border border-outline-variant/10 flex justify-between">
-                          <span className="text-outline uppercase text-[10px] font-mono">{key}:</span>
-                          <span className="font-bold text-on-surface">{String(val)}</span>
-                        </div>
-                      ))}
+                {viewingReq.resultMetrics &&
+                  Object.entries(viewingReq.resultMetrics).filter(
+                    ([, v]) => v !== '' && v !== null && v !== undefined
+                  ).length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-bold text-outline uppercase tracking-wider block">
+                        Recorded Clinical Metrics
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        {Object.entries(viewingReq.resultMetrics)
+                          .filter(([, v]) => v !== '' && v !== null && v !== undefined)
+                          .map(([key, val]) => (
+                            <div key={key} className="p-2 rounded-lg bg-surface-container/20 border border-outline-variant/10 flex justify-between">
+                              <span className="text-outline uppercase text-[10px] font-mono">{key}:</span>
+                              <span className="font-bold text-on-surface">{String(val)}</span>
+                            </div>
+                          ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 <div className="text-[10px] text-outline flex justify-between items-center pt-2 border-t border-outline-variant/10">
                   <span>Processed by: {viewingReq.processedBy || session?.user?.name || 'Laboratory Technologist'}</span>

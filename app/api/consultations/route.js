@@ -5,13 +5,14 @@ import Consultation from '@/models/Consultation';
 import Patient from '@/models/Patient';
 import Appointment from '@/models/Appointment';
 import LabOrder from '@/models/LabOrder';
+import DiagnosticTest from '@/models/DiagnosticTest';
+import { matchDiagnosticTest } from '@/lib/labCatalogUtils';
 import { escapeRegex } from '@/lib/escapeRegex';
 
 export async function GET(req) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor']);
     if (auth instanceof NextResponse) return auth;
-    const { user } = auth;
 
     await connectDB();
     const { searchParams } = new URL(req.url);
@@ -21,11 +22,6 @@ export async function GET(req) {
     const limit = parseInt(searchParams.get('limit') || '50', 10);
 
     const query = {};
-
-    // Patient scoping
-    if (user.role === 'patient') {
-      query.patientId = user.patientId || 'NONE';
-    }
 
     if (patientId) {
       query.patientId = patientId.toUpperCase();
@@ -86,7 +82,7 @@ export async function POST(req) {
       labs = [],
       notes,
       appointmentId,
-      doctorName = 'Dr. Sarah Johnson',
+      doctorName = 'Attending Physician',
     } = body;
 
     if (!patientId || !diagnosis || !notes) {
@@ -148,10 +144,12 @@ export async function POST(req) {
     // 2. Automatically dispatch Lab Orders for requested diagnostic investigations
     const createdLabOrders = [];
     if (Array.isArray(labs) && labs.length > 0) {
+      const catalogTests = await DiagnosticTest.find({}).select('testCode testName specimenType').lean();
       for (const testName of labs) {
         if (!testName) continue;
         const orderId = await LabOrder.generateNextOrderId();
         const isUrgent = diagnosis.toLowerCase().includes('emergency') || diagnosis.toLowerCase().includes('chest');
+        const matchedCatalog = matchDiagnosticTest(testName, catalogTests);
         const labOrder = await LabOrder.create({
           orderId,
           patient: patient._id,
@@ -160,6 +158,7 @@ export async function POST(req) {
           doctorName,
           consultationId,
           testName,
+          specimenType: matchedCatalog?.specimenType || 'Blood',
           priority: isUrgent ? 'Urgent' : 'Routine',
           status: 'Pending',
           date: new Date().toISOString().split('T')[0],

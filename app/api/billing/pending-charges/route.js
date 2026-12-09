@@ -74,8 +74,16 @@ export async function GET(req) {
 
     const paidLabInvoices = await LabInvoice.find({
       paymentStatus: 'Paid',
-    }).select('orderId').lean();
-    const paidLabOrderIds = new Set(paidLabInvoices.map((inv) => inv.orderId).filter(Boolean));
+    }).select('orderId orderIds').lean();
+    const paidLabOrderIds = new Set();
+    paidLabInvoices.forEach((inv) => {
+      if (inv.orderId) paidLabOrderIds.add(inv.orderId);
+      if (Array.isArray(inv.orderIds)) {
+        inv.orderIds.forEach((id) => {
+          if (id) paidLabOrderIds.add(id);
+        });
+      }
+    });
 
     const catalogTests = await DiagnosticTest.find({}).select('testCode testName price').lean();
 
@@ -106,9 +114,7 @@ export async function GET(req) {
       };
     };
 
-    // ==========================================
-    // CASE A: Batch Unpaid Patients Queue
-    // ==========================================
+    // Case A: Batch unpaid patients queue
     if (!patientQuery) {
       // 1. Gather all candidates across departments
       const [allAdmissions, allAppointments, allPrescriptions, allLabOrders] = await Promise.all([
@@ -287,9 +293,7 @@ export async function GET(req) {
       });
     }
 
-    // ==========================================
-    // CASE B: Single Patient Lookup
-    // ==========================================
+    // Case B: Single patient lookup
     const queryConditions = [{ patientId: patientQuery.toUpperCase() }];
     if (mongoose.Types.ObjectId.isValid(patientQuery)) {
       queryConditions.push({ _id: patientQuery });

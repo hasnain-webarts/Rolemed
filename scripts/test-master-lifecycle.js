@@ -20,7 +20,7 @@ const connectDB = async () => {
 
 async function runMasterLifecycle() {
   console.log('================================================================');
-  console.log('🏥 ROLEMED RB-HMS: MASTER END-TO-END HOSPITAL JOURNEY VERIFICATION');
+  console.log('ROLEMED RB-HMS: MASTER END-TO-END HOSPITAL JOURNEY VERIFICATION');
   console.log('   Synchronized Workflow Across All 5 Healthcare Roles');
   console.log('   Strict Currency Standard: Pakistani Rupees (PKR / Rs.)');
   console.log('================================================================\n');
@@ -30,10 +30,10 @@ async function runMasterLifecycle() {
 
   function assert(condition, message) {
     if (condition) {
-      console.log(`  ✅ [PASS] ${message}`);
+      console.log(`  [PASS] ${message}`);
       passed++;
     } else {
-      console.error(`  ❌ [FAIL] ${message}`);
+      console.error(`  [FAIL] ${message}`);
       failed++;
     }
   }
@@ -69,12 +69,10 @@ async function runMasterLifecycle() {
   let originalWeeklySchedule = [];
 
   try {
-    // =================================================================
     // STAGE 0: Setup Doctor Availability & Testing Schedule
-    // =================================================================
-    console.log('🩺 STAGE 0: Setup Doctor Availability & Consulting Schedule');
+    console.log('STAGE 0: Setup Doctor Availability & Consulting Schedule');
     const doctor = await User.findOne({
-      $or: [{ name: /Sarah Johnson/i }, { role: 'doctor' }],
+      $or: [{ name: /Ayesha Siddiqui/i }, { role: 'doctor' }],
     });
     assert(!!doctor, `Found attending doctor account: Dr. ${doctor?.name}`);
 
@@ -104,10 +102,8 @@ async function runMasterLifecycle() {
     await doctor.save();
     assert(true, `Configured Dr. ${doctor.name} leave window (${TEST_LEAVE_START} to ${TEST_LEAVE_END}) & Sunday Off-Duty`);
 
-    // =================================================================
     // STAGE 1: Receptionist - Patient Intake & Availability Enforcement
-    // =================================================================
-    console.log('\n📋 STAGE 1: Receptionist - Patient Intake & Availability Enforcement');
+    console.log('\nSTAGE 1: Receptionist - Patient Intake & Availability Enforcement');
 
     // 1A. Register New Patient
     await Patient.deleteOne({ patientId: TEST_PATIENT_ID });
@@ -205,10 +201,8 @@ async function runMasterLifecycle() {
     const checkInData = await checkInRes.json();
     assert(checkInData.success && checkInData.appointment?.status === 'Checked In', 'Patient checked in at reception desk; status updated to "Checked In"');
 
-    // =================================================================
     // STAGE 2: Doctor - Consultation, Diagnosis, Prescription & Lab Order
-    // =================================================================
-    console.log('\n🩺 STAGE 2: Doctor - Consultation, Clinical Findings, RX & Lab Ordering');
+    console.log('\nSTAGE 2: Doctor - Consultation, Clinical Findings, RX & Lab Ordering');
 
     // 2A. Complete Consultation & Update Appointment Status
     const completeAptRes = await fetch(`${BASE_URL}/api/appointments/${createdAppointmentId}`, {
@@ -320,10 +314,8 @@ async function runMasterLifecycle() {
     }
     assert(labOrderRes.status === 201 || labOrderData.success, `Doctor ordered lab test: Lipid Profile (Full Panel) [${createdLabOrderId}]`);
 
-    // =================================================================
     // STAGE 3: Lab Technician - Specimen Processing & Diagnostic Billing
-    // =================================================================
-    console.log('\n🔬 STAGE 3: Lab Technician - Test Execution & Diagnostic Invoicing (PKR)');
+    console.log('\nSTAGE 3: Lab Technician - Test Execution & Diagnostic Invoicing (PKR)');
 
     // 3A. Update Lab Order Findings & Complete
     const labCompleteRes = await fetch(`${BASE_URL}/api/lab-orders/${createdLabOrderId}`, {
@@ -332,7 +324,7 @@ async function runMasterLifecycle() {
       body: JSON.stringify({
         status: 'Completed',
         findings: 'Total Cholesterol: 215 mg/dL (Elevated), Triglycerides: 165 mg/dL, HDL: 42 mg/dL, LDL: 140 mg/dL.',
-        processedBy: 'Elena Rostova, Lab Technologist',
+        processedBy: 'Bilal Ahmed, Lab Technologist',
       }),
     });
     const labCompleteData = await labCompleteRes.json();
@@ -361,7 +353,7 @@ async function runMasterLifecycle() {
         discount: 0,
         paymentStatus: 'Paid',
         paymentMethod: 'Cash',
-        billedBy: 'Elena Rostova, Lab Technologist',
+        billedBy: 'Bilal Ahmed, Lab Technologist',
       }),
     });
     const labInvData = await labInvRes.json();
@@ -370,10 +362,8 @@ async function runMasterLifecycle() {
       `Generated paid diagnostic invoice ${labInvData.invoice?.invoiceId} for PKR Rs. ${labInvData.invoice?.totalAmount || 950}`
     );
 
-    // =================================================================
     // STAGE 4: Pharmacist - Dispensing, Stock Deduction & Pharmacy Invoice
-    // =================================================================
-    console.log('\n💊 STAGE 4: Pharmacist - Inventory Verification, Dispensation & Billing (PKR)');
+    console.log('\nSTAGE 4: Pharmacist - Inventory Verification, Dispensation & Billing (PKR)');
 
     // 4A. Dispense Prescription & Trigger Automatic Stock Deduction
     const dispenseRes = await fetch(`${BASE_URL}/api/prescriptions/${createdPrescriptionId}`, {
@@ -429,10 +419,8 @@ async function runMasterLifecycle() {
       `Generated paid pharmacy invoice ${phmInvData.invoice?.invoiceId} for PKR Rs. ${phmInvData.invoice?.totalAmount || 1200}`
     );
 
-    // =================================================================
     // STAGE 5: Hospital Admin - Realized Revenue Aggregation & Audit Trail
-    // =================================================================
-    console.log('\n📊 STAGE 5: Admin - Financial Realization & Enterprise Audit Trail');
+    console.log('\nSTAGE 5: Admin - Financial Realization & Enterprise Audit Trail');
 
     const adminOverviewRes = await fetch(`${BASE_URL}/api/admin/overview`, {
       cache: 'no-store',
@@ -469,10 +457,8 @@ async function runMasterLifecycle() {
     console.error('Fatal exception during lifecycle execution:', err);
     assert(false, `Unexpected error: ${err.message}`);
   } finally {
-    // =================================================================
     // STAGE 6: Teardown & Safe Restoration
-    // =================================================================
-    console.log('\n🧹 STAGE 6: Automated Teardown & Clean Database Restoration');
+    console.log('\nSTAGE 6: Automated Teardown & Clean Database Restoration');
     try {
       if (createdAppointmentId) await Appointment.deleteMany({ appointmentId: createdAppointmentId });
       await Patient.deleteMany({ patientId: TEST_PATIENT_ID });
@@ -487,7 +473,7 @@ async function runMasterLifecycle() {
 
       // Restore doctor schedule
       const doctorToRestore = await User.findOne({
-        $or: [{ name: /Sarah Johnson/i }, { role: 'doctor' }],
+        $or: [{ name: /Ayesha Siddiqui/i }, { role: 'doctor' }],
       });
       if (doctorToRestore) {
         doctorToRestore.leaves = originalDoctorLeaves;
@@ -501,7 +487,7 @@ async function runMasterLifecycle() {
     }
 
     console.log('\n================================================================');
-    console.log(`🏁 MASTER LIFECYCLE RESULT: ${passed} PASSED | ${failed} FAILED`);
+    console.log(`MASTER LIFECYCLE RESULT: ${passed} PASSED | ${failed} FAILED`);
     console.log('================================================================\n');
 
     await mongoose.disconnect();

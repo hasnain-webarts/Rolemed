@@ -5,7 +5,7 @@ import Consultation from '@/models/Consultation';
 
 export async function GET(req, { params }) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor']);
     if (auth instanceof NextResponse) return auth;
 
     await connectDB();

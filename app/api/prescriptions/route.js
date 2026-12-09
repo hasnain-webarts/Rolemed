@@ -16,9 +16,8 @@ const NO_CACHE_HEADERS = {
 
 export async function GET(req) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'pharmacist', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor', 'pharmacist']);
     if (auth instanceof NextResponse) return auth;
-    const { user } = auth;
 
     await connectDB();
     const { searchParams } = new URL(req.url);
@@ -29,11 +28,6 @@ export async function GET(req) {
     const limit = parseInt(searchParams.get('limit') || '50', 10);
 
     const query = {};
-
-    // Patient scoping
-    if (user.role === 'patient') {
-      query.patientId = user.patientId || 'NONE';
-    }
 
     if (patientId) {
       query.patientId = patientId.toUpperCase();
@@ -93,7 +87,7 @@ export async function POST(req) {
       consultationId,
       drugs = [],
       generalInstructions,
-      doctorName = 'Dr. Sarah Johnson',
+      doctorName = 'Attending Physician',
     } = body;
 
     if (!patientId || !Array.isArray(drugs) || drugs.length === 0) {

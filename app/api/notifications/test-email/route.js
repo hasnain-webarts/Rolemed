@@ -49,7 +49,7 @@ export async function POST(req) {
 
     if (!to || !to.includes('@')) {
       return NextResponse.json(
-        { success: false, error: 'A valid recipient email address is required (e.g. user@example.com).' },
+        { success: false, error: 'A valid recipient email address is required (e.g. staff@rolemed.org).' },
         { status: 400 }
       );
     }

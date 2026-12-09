@@ -4,16 +4,15 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import Navbar from '@/components/Navbar';
-import { Stethoscope, Lock, Mail, ChevronRight, Activity, ShieldAlert, KeyRound, Eye, EyeOff, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import { Stethoscope, Lock, Mail, ChevronRight, Activity, ShieldAlert, KeyRound, Eye, EyeOff, CheckCircle2, Loader2 } from 'lucide-react';
 import { signIn } from 'next-auth/react';
 
 const DEMO_ACCOUNTS = [
-  { role: 'doctor', title: 'Doctor', email: 'doctor@rolemed.org', desc: 'Cardiology & Notes' },
-  { role: 'admin', title: 'Admin', email: 'admin@rolemed.org', desc: 'Hospital Oversight' },
   { role: 'receptionist', title: 'Receptionist', email: 'receptionist@rolemed.org', desc: 'Intake & Queue' },
-  { role: 'pharmacist', title: 'Pharmacist', email: 'pharmacist@rolemed.org', desc: 'Dispensary & Stock' },
+  { role: 'doctor', title: 'Doctor', email: 'doctor@rolemed.org', desc: 'Cardiology & Notes' },
   { role: 'lab-technician', title: 'Lab Tech', email: 'lab@rolemed.org', desc: 'Pathology Reports' },
-  { role: 'patient', title: 'Patient', email: 'patient@rolemed.org', desc: 'Patient Portal' },
+  { role: 'pharmacist', title: 'Pharmacist', email: 'pharmacist@rolemed.org', desc: 'Dispensary & Stock' },
+  { role: 'admin', title: 'Admin', email: 'admin@rolemed.org', desc: 'Hospital Oversight' },
 ];
 
 export default function Login() {
@@ -110,9 +109,9 @@ export default function Login() {
             {/* Quick Demo Role Switcher */}
             <div className="p-3 bg-surface-container/30 rounded-2xl border border-outline-variant/20 space-y-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-outline flex items-center gap-1.5">
-                <Sparkles size={12} className="text-primary" /> 1-Click Demo Staff Switcher
+                <KeyRound size={12} className="text-primary" /> 1-Click Demo Staff Switcher
               </span>
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                 {DEMO_ACCOUNTS.map((demo) => (
                   <button
                     key={demo.role}
@@ -151,7 +150,6 @@ export default function Login() {
                   <option value="receptionist">Front Desk Supervisor (Receptionist)</option>
                   <option value="lab-technician">Laboratory Pathologist (Technician)</option>
                   <option value="pharmacist">Pharmacy Dispenser (Pharmacist)</option>
-                  <option value="patient">Patient (Patient Portal)</option>
                 </select>
               </div>
 

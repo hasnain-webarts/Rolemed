@@ -30,7 +30,7 @@ function PharmacistSidebar({ isOpen, onClose }) {
         return () => { isMounted = false; };
     }, []);
 
-    const userName = session?.user?.name || "Dr. Michael Chen";
+    const userName = session?.user?.name || "Clinical Pharmacist";
     const userRole = session?.user?.role || "pharmacist";
 
     const mainLinks = [

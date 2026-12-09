@@ -16,7 +16,7 @@ const BASE_URL = process.env.TEST_BASE_URL || 'http://localhost:3000';
 const SECRET = process.env.NEXTAUTH_SECRET || '9be35f49dcf46820ff569a9b70b555ea25b42c129e92bfbe2a2818cdbe4a0b2c';
 
 console.log('====================================================');
-console.log('🧪 Starting Phase 1 Security, RBAC & Integrity Tests');
+console.log('Starting Phase 1 Security, RBAC & Integrity Tests');
 console.log('====================================================\n');
 
 async function runTests() {
@@ -27,18 +27,16 @@ async function runTests() {
     total++;
     if (ok) {
       passed++;
-      console.log(`  ✅ [PASS] ${desc}`);
+      console.log(`  [PASS] ${desc}`);
     } else {
-      console.error(`  ❌ [FAIL] ${desc}`);
+      console.error(`  [FAIL] ${desc}`);
     }
   }
 
   await connectDB();
 
   try {
-    // ----------------------------------------------------
     // Test Group 1: Unauthenticated Requests Rejection (HTTP 401)
-    // ----------------------------------------------------
     console.log('--- Test Group 1: Universal API Route Guard (401 Unauthorized) ---');
 
     const protectedEndpoints = [
@@ -71,9 +69,7 @@ async function runTests() {
       );
     }
 
-    // ----------------------------------------------------
     // Test Group 2: Role Separation / RBAC Enforcement (HTTP 403)
-    // ----------------------------------------------------
     console.log('\n--- Test Group 2: Strict RBAC & Role Separation (403 Forbidden) ---');
 
     // Receptionist tries to access Admin Overview
@@ -149,9 +145,7 @@ async function runTests() {
       patientRxRes.status === 403
     );
 
-    // ----------------------------------------------------
     // Test Group 3: BOLA / Patient Data Privacy Scoping
-    // ----------------------------------------------------
     console.log('\n--- Test Group 3: BOLA / Patient Privacy Scoping ---');
 
     // Patient PAT-001 querying own records should succeed (200)
@@ -203,9 +197,7 @@ async function runTests() {
       patientAptRes.status === 200 && allBelongToPatient
     );
 
-    // ----------------------------------------------------
     // Test Group 4: PHI in URLs Stripped (Static Code Analysis)
-    // ----------------------------------------------------
     console.log('\n--- Test Group 4: PHI Elimination in Query Parameters ---');
 
     const doctorDashboardCode = fs.readFileSync(
@@ -234,9 +226,7 @@ async function runTests() {
       !hasAgeQuery
     );
 
-    // ----------------------------------------------------
     // Test Group 5: Dynamic Clinician Identity Attribution
-    // ----------------------------------------------------
     console.log('\n--- Test Group 5: Dynamic Clinician Attribution ---');
 
     const testDoctorUser = {
@@ -306,9 +296,7 @@ async function runTests() {
       !String(labDefault).includes('Elena Rostova')
     );
 
-    // ----------------------------------------------------
     // Test Group 6: Production HTTP Security Headers Configuration
-    // ----------------------------------------------------
     console.log('\n--- Test Group 6: HTTP Security Headers in next.config.mjs ---');
 
     const nextConfigContent = fs.readFileSync(
@@ -341,7 +329,7 @@ async function runTests() {
   } finally {
     await mongoose.disconnect();
     console.log('\n====================================================');
-    console.log(`🏁 Phase 1 Test Execution Complete: ${passed}/${total} Passed (${Math.round((passed / total) * 100)}%)`);
+    console.log(`Phase 1 Test Execution Complete: ${passed}/${total} Passed (${Math.round((passed / total) * 100)}%)`);
     console.log('====================================================');
     process.exit(passed === total ? 0 : 1);
   }

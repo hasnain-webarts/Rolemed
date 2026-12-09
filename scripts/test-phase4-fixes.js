@@ -29,7 +29,7 @@ async function runPhase4Tests() {
   console.log('Indexes, DevOps, Clean Config, A11y, Modals & Pagination');
   console.log('======================================================\n');
 
-  // Test 1: High-Frequency Database Compound Indexes (RM-DATA-005)
+  // Test 1: High-Frequency Database Compound Indexes
   console.log('--- Test 1: Compound Database Indexes ---');
   try {
     const aptCode = fs.readFileSync(path.resolve(process.cwd(), 'models/Appointment.js'), 'utf8');
@@ -46,7 +46,7 @@ async function runPhase4Tests() {
     assert(false, 'Database indexes verification', err.message);
   }
 
-  // Test 2: Production Multi-Stage Dockerfile & compose (RM-OPS-008)
+  // Test 2: Production Multi-Stage Dockerfile & compose
   console.log('\n--- Test 2: Multi-Stage Docker & Compose Packaging ---');
   try {
     const dockerfilePath = path.resolve(process.cwd(), 'Dockerfile');
@@ -66,7 +66,7 @@ async function runPhase4Tests() {
     assert(false, 'Docker packaging verification', err.message);
   }
 
-  // Test 3: Legacy Dead Code Cleanup & Environment Template (RM-CODE-001, RM-CONFIG-001)
+  // Test 3: Legacy Dead Code Cleanup & Environment Template
   console.log('\n--- Test 3: Dead Code Cleanup & Environment Template ---');
   try {
     const mockDataPath = path.resolve(process.cwd(), 'lib/mockData.js');
@@ -103,7 +103,7 @@ async function runPhase4Tests() {
     assert(false, 'Modal accessibility verification', err.message);
   }
 
-  // Test 5: Standardized Pagination Metadata (RM-API-011)
+  // Test 5: Standardized Pagination Metadata
   console.log('\n--- Test 5: Standardized Pagination Metadata ---');
   try {
     const adminHeaders = {
@@ -127,7 +127,7 @@ async function runPhase4Tests() {
     assert(false, 'Pagination verification', err.message);
   }
 
-  // Test 6: Atomic Monotonic Sequence Counter (RM-DATA-003)
+  // Test 6: Atomic Monotonic Sequence Counter
   console.log('\n--- Test 6: Atomic Sequence Counter Model ---');
   try {
     await connectDB();

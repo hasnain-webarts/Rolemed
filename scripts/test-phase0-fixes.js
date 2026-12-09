@@ -20,7 +20,7 @@ const adminHeaders = {
 };
 
 console.log('====================================================');
-console.log('🧪 Starting Phase 0 Containment & Safety Verification');
+console.log('Starting Phase 0 Containment & Safety Verification');
 console.log('====================================================\n');
 
 async function runTests() {
@@ -31,15 +31,13 @@ async function runTests() {
     total++;
     if (ok) {
       passed++;
-      console.log(`  ✅ [PASS] ${desc}`);
+      console.log(`  [PASS] ${desc}`);
     } else {
-      console.error(`  ❌ [FAIL] ${desc}`);
+      console.error(`  [FAIL] ${desc}`);
     }
   }
 
-  // ----------------------------------------------------
   // Test 1: escapeRegex sanitizes dangerous metacharacters
-  // ----------------------------------------------------
   console.log('--- Test Group 1: ReDoS & Regex Sanitization ---');
   const dangerousStr = '((([[[***+++?^${}|\\';
   const escaped = escapeRegex(dangerousStr);
@@ -57,9 +55,7 @@ async function runTests() {
   await connectDB();
 
   try {
-    // ----------------------------------------------------
     // Test 2: POST /api/auth/register rejects unauthenticated registration
-    // ----------------------------------------------------
     console.log('\n--- Test Group 2: Public Registration Decommissioning ---');
     const regRes = await fetch(`${BASE_URL}/api/auth/register`, {
       method: 'POST',
@@ -80,9 +76,7 @@ async function runTests() {
     const attackerUser = await User.findOne({ email: 'attacker@hospital.test' });
     record('Zero rogue administrator records created in MongoDB', attackerUser === null);
 
-    // ----------------------------------------------------
     // Test 3: /signup redirects to /login
-    // ----------------------------------------------------
     console.log('\n--- Test Group 3: Public /signup Redirect ---');
     const signupRes = await fetch(`${BASE_URL}/signup`, {
       redirect: 'manual',
@@ -94,9 +88,7 @@ async function runTests() {
     const location = signupRes.headers.get('location') || '';
     record('GET /signup redirects location to /login', location.includes('/login'));
 
-    // ----------------------------------------------------
     // Test 4: /api/profile rejects unauthenticated access & modification
-    // ----------------------------------------------------
     console.log('\n--- Test Group 4: Profile Fallback Selector Elimination ---');
     const profileGetRes = await fetch(`${BASE_URL}/api/profile?role=admin`, {
       method: 'GET',
@@ -119,9 +111,7 @@ async function runTests() {
       profilePatchRes.status === 401
     );
 
-    // ----------------------------------------------------
     // Test 5: POST /api/admin/audit-logs rejects unauthenticated forgery
-    // ----------------------------------------------------
     console.log('\n--- Test Group 5: Audit Log Forgery Protection ---');
     const auditRes = await fetch(`${BASE_URL}/api/admin/audit-logs`, {
       method: 'POST',
@@ -138,9 +128,7 @@ async function runTests() {
       auditRes.status === 401
     );
 
-    // ----------------------------------------------------
     // Test 6: Mass Assignment Protection on Admissions
-    // ----------------------------------------------------
     console.log('\n--- Test Group 6: Mass Assignment Elimination (Admissions) ---');
     let testAdm = await Admission.findOne({ status: 'Admitted' });
     if (!testAdm) {
@@ -150,7 +138,7 @@ async function runTests() {
         patientName: 'Test Patient',
         ward: 'General Ward A',
         bedNumber: 'A-999',
-        doctorName: 'Dr. Sarah Jenkins',
+        doctorName: 'Dr. Ayesha Siddiqui',
         admittingDiagnosis: 'Fever for Observation',
         status: 'Admitted',
       });
@@ -184,9 +172,7 @@ async function runTests() {
       refreshedAdm.patientId === originalPatientId && refreshedAdm.patientId !== 'PAT-HIJACKED-999'
     );
 
-    // ----------------------------------------------------
     // Test 7: Mass Assignment Protection on Appointments
-    // ----------------------------------------------------
     console.log('\n--- Test Group 7: Mass Assignment Elimination (Appointments) ---');
     let testApt = await Appointment.findOne({ status: 'Scheduled' });
     if (!testApt) {
@@ -194,7 +180,7 @@ async function runTests() {
         appointmentId: 'APT-TEST-001',
         patientId: 'PAT-TEST-001',
         patientName: 'Test Patient',
-        doctorName: 'Dr. Sarah Jenkins',
+        doctorName: 'Dr. Ayesha Siddiqui',
         date: '2026-12-01',
         reason: 'Routine Followup',
         status: 'Scheduled',
@@ -229,9 +215,7 @@ async function runTests() {
       refreshedApt.patientId === originalAptPatientId && refreshedApt.patientId !== 'PAT-HIJACKED-999'
     );
 
-    // ----------------------------------------------------
     // Test 8: ReDoS Query Safety on Search Endpoints
-    // ----------------------------------------------------
     console.log('\n--- Test Group 8: ReDoS Query Safety Across Endpoints ---');
     const complexQuery = encodeURIComponent('((([[[***+++?^${}|\\');
     const [admSearchRes, rxSearchRes, conSearchRes] = await Promise.all([
@@ -249,7 +233,7 @@ async function runTests() {
   }
 
   console.log('\n====================================================');
-  console.log(`📊 Phase 0 Test Results: ${passed} / ${total} Passed (${Math.round((passed / total) * 100)}%)`);
+  console.log(`Phase 0 Test Results: ${passed} / ${total} Passed (${Math.round((passed / total) * 100)}%)`);
   console.log('====================================================\n');
 
   assert.strictEqual(passed, total, 'All Phase 0 tests must pass!');

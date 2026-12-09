@@ -1,5 +1,6 @@
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import Image from "next/image";
 import Link from "next/link";
 
 export default function Home() {
@@ -13,7 +14,7 @@ export default function Home() {
           <div className="grid max-w-7xl px-4 py-12 mx-auto lg:gap-8 xl:gap-0 lg:py-16 lg:grid-cols-12">
             <div className="mr-auto place-self-center lg:col-span-7">
               <h1 className="max-w-2xl mb-4 text-4xl font-extrabold tracking-tight leading-none md:text-5xl xl:text-6xl">Digitize Your Hospital Operations <span className="text-[#1565C0]">with Ease</span></h1>
-              <p className="max-w-2xl mb-6 font-light text-gray-800 lg:mb-8 md:text-lg lg:text-xl">Experience a seamless healthcare ecosystem designed for clinical precision and human empathy. RB-HMS empowers clinicians and administrators with real-time data and role-based efficiency.</p>
+              <p className="max-w-2xl mb-6 font-light text-gray-800 lg:mb-8 md:text-lg lg:text-xl">Role-based clinical and administrative software for mid-size hospitals—connecting reception, OPD consultations, diagnostic laboratories, pharmacy dispensing, and billing in one system.</p>
               <Link href="/login" className="inline-flex items-center justify-center px-5 py-3 mr-3 text-base font-medium text-center bg-[#1565C0] rounded-lg  focus:ring-4 focus:ring-[#1565C0]-300 text-white hover:bg-[#1565C0]/90 dark:focus:ring-[#1565C0]-900 font-semibold">
                 Access Portal
                 <svg className="w-5 h-5 ml-2 -mr-1" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path fillRule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clipRule="evenodd"></path></svg>
@@ -22,20 +23,27 @@ export default function Home() {
                 Explore Features
               </Link>
             </div>
-            <div className="hidden lg:mt-0 lg:col-span-5 lg:flex rounded-xl  overflow-hidden">
-              <img src="/assets/hero-image.png" alt="mockup" />
+            <div className="hidden lg:mt-0 lg:col-span-5 lg:flex rounded-xl overflow-hidden">
+              <Image
+                src="/assets/hero-image.png"
+                alt="RoleMed RB-HMS clinical dashboard overview"
+                width={720}
+                height={480}
+                className="w-full h-auto object-cover rounded-xl"
+                priority
+              />
             </div>
           </div>
         </section>
         {/* Trust Bar */}
         <section className="px-12 py-12 bg-blue-300/20">
           <div className="px-8 max-w-7xl mx-auto text-center space-y-4">
-            <p className="font-label-caps text-[#727783] uppercase tracking-widest mb-6">Trusted by leading healthcare providers</p>
+            <p className="font-label-caps text-[#727783] uppercase tracking-widest mb-6">Core Integrated Hospital Modules</p>
             <div className="flex flex-wrap justify-center items-center gap-12 opacity-60 text-lg grayscale hover:grayscale-0 transition-all duration-500">
-              <div className="font-bold text-2xl text-[#424752]">MEDICORE</div>
-              <div className="font-bold text-2xl text-[#424752]">HEALTH+</div>
-              <div className="font-bold text-2xl text-[#424752]">CLINIC_OS</div>
-              <div className="font-bold text-2xl text-[#424752]">PHARMA_LOGIC</div>
+              <div className="font-bold text-2xl text-[#424752]">OPD &amp; Triage</div>
+              <div className="font-bold text-2xl text-[#424752]">Diagnostic Lab</div>
+              <div className="font-bold text-2xl text-[#424752]">Central Pharmacy</div>
+              <div className="font-bold text-2xl text-[#424752]">PKR Billing</div>
             </div>
           </div>
         </section>
@@ -43,7 +51,7 @@ export default function Home() {
         <section className="px-12 py-12 max-w-7xl mx-auto space-y-4">
           <div className="text-center mb-xl">
             <h2 className="font-semibold text-xl mb-1">Powerful Modules for Every Role</h2>
-            <p className="text-[#424752]">Streamlined workflows for your entire medical team.</p>
+            <p className="text-[#424752]">Role-specific workflows for every hospital department.</p>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-gutter gap-6">
             {/* Patient Management */}
@@ -118,7 +126,7 @@ export default function Home() {
               <div className="flex-1 flex flex-col items-center text-center gap-4 leading-4.5">
                 <div className="w-16 h-16 rounded-full bg-[#1565C0] flex items-center justify-center text-white font-bold text-xl shadow-lg">3</div>
                 <h4 className="font-semibold mt-6 mb-4">Lab Testing</h4>
-                <p className="text-[#424752]">Seamless integration with diagnostic laboratory systems.</p>
+                <p className="text-[#424752]">Direct test ordering, specimen tracking, and lab result reporting.</p>
               </div>
               <div className="flex-1 flex flex-col items-center text-center gap-4 leading-4.5">
                 <div className="w-16 h-16 rounded-full bg-[#1565C0] flex items-center justify-center text-white font-bold text-xl shadow-lg">4</div>
@@ -150,8 +158,40 @@ export default function Home() {
               </div>
             </div>
             <div className="lg:col-span-7 rounded-xl bg-blue-300/20 relative overflow-hidden h-125">
-              <div className="absolute inset-0 translate-x-12 translate-y-12 bg-white rounded-xl shadow-2xl border border-gray-50/30">
-                <img alt="Clinical Data Analytics View" className="w-full h-full object-cover rounded-xl" data-alt="A highly detailed data visualization dashboard for a chief medical officer, showing colorful charts and healthcare metrics. The background is a clean white workspace with subtle blue tints. The UI elements include progress rings, patient load maps, and staff performance graphs, all rendered with sharp, high-contrast typography and a modern healthcare professional aesthetic." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCPl_U3okcdw2v7EJV-qT-1aMdyF6fEfMQJh7fNu21uO3BwhS-iL3ycsLKQUe3E7wJsh4vyzfo6nCyR2K8z75NsCLP4DBpcxiiqE0f3sRoYNcL6SmMLR2oVx8cc8x_VF4fwnfqmg2U_vfPJaUR6wR32BA1ouCv2IgUl87pRtxXBbAt1DglFPpc-GLwzkl94n-0kuXC20mfhoBUG5bW4mqOK8_m922g06x2cIJ5-1d94Y2XyyFuEKNNy9gFA_RdaG4ATAd4sa3jOISkd" />
+              <div className="absolute inset-0 translate-x-6 translate-y-6 md:translate-x-12 md:translate-y-12 bg-white rounded-xl shadow-2xl border border-gray-100 p-6 flex flex-col justify-between">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-4">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#1565C0]">RoleMed Command Overview</span>
+                    <h3 className="text-lg font-bold text-gray-900">Live Departmental Telemetry</h3>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-[#e6f6ff] text-[#1565C0] text-xs font-bold">Unified RBAC</span>
+                </div>
+                <div className="grid grid-cols-2 gap-4 my-4">
+                  <div className="p-4 rounded-xl bg-[#f8fbff] border border-blue-100">
+                    <p className="text-xs font-semibold text-gray-500">OPD Queue &amp; Triage</p>
+                    <p className="text-2xl font-extrabold text-[#1565C0] mt-1">Real-Time</p>
+                    <p className="text-xs text-gray-600 mt-1">Token sequencing &amp; chamber routing</p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#f8fbff] border border-blue-100">
+                    <p className="text-xs font-semibold text-gray-500">Diagnostic Lab Requests</p>
+                    <p className="text-2xl font-extrabold text-[#1565C0] mt-1">Catalog-Driven</p>
+                    <p className="text-xs text-gray-600 mt-1">Specimen intake to verified PDF/email</p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#f8fbff] border border-blue-100">
+                    <p className="text-xs font-semibold text-gray-500">Pharmacy Inventory</p>
+                    <p className="text-2xl font-extrabold text-[#1565C0] mt-1">Atomic Stock</p>
+                    <p className="text-xs text-gray-600 mt-1">FEFO batch deduction &amp; Rx dispensing</p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#f8fbff] border border-blue-100">
+                    <p className="text-xs font-semibold text-gray-500">Hospital Billing Ledger</p>
+                    <p className="text-2xl font-extrabold text-[#1565C0] mt-1">PKR Consolidated</p>
+                    <p className="text-xs text-gray-600 mt-1">Separate or merged cashier clearance</p>
+                  </div>
+                </div>
+                <div className="pt-3 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500">
+                  <span>Consultations &bull; Admissions &bull; Pathology &bull; Pharmacy</span>
+                  <span className="font-semibold text-[#1565C0]">RoleMed RB-HMS</span>
+                </div>
               </div>
             </div>
           </div>
@@ -172,37 +212,57 @@ export default function Home() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
               {/* Specialist 1 */}
               <div className="bg-white rounded-xl shadow-md overflow-hidden hover:scale-[1.02] transition-transform">
-                <img alt="Chief Medical Officer" className="w-full h-48 object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBtZDZ50_7mbUAunWgG5wv27gcQnAx1WXclAcGWY-MyUNnJSy2o888KxeCtlKSMNykpc0d7RYpSTLw7uFLAYLvEgvvkrrflFG7D6untiKRdi4d9El4xKPEN6hVyc8htETwm_8hTzDNzQhy0xkYuJXcx6n0gq0A96vd1NBBjCA2xiwbY-ADg0hmV7YL9wdoJYalQxcmuQVKslrNlhK37oQxC6-7rHUyaEeFNfGjyepSYDmtt-fRAinecd6p-bOqaJfuHsR5R1Vo98G0G" />
+                <div className="w-full h-48 bg-[#e6f6ff] flex flex-col items-center justify-center gap-2 border-b border-blue-100">
+                  <div className="w-20 h-20 rounded-full bg-[#1565C0] text-white flex items-center justify-center text-2xl font-bold shadow-sm">
+                    TM
+                  </div>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#1565C0]">Executive Directorate</span>
+                </div>
                 <div className="p-4 leading-4.5">
-                  <h4 className="text-lg font-semibold">Dr. Sarah Johnson</h4>
-                  <p className="text-sm text-secondary font-semibold mb-3">Chief Medical Officer</p>
+                  <h4 className="text-lg font-semibold">Dr. Tariq Mahmood</h4>
+                  <p className="text-sm text-secondary font-semibold mb-3">Medical Director &amp; Admin</p>
                   <Link href="/login" className="block text-center w-full py-2 border border-primary text-primary font-bold rounded-full hover:bg-primary/10 transition-all cursor-pointer">View Portal Profile</Link>
                 </div>
               </div>
               {/* Specialist 2 */}
               <div className="bg-white rounded-xl shadow-md overflow-hidden hover:scale-[1.02] transition-transform">
-                <img alt="Pediatric Specialist" className="w-full h-48 object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCidbyaVPIuF_J4sx2z7DlUCXEmRBeMyLI5ixeJgP57zHsbNEGlZa2lRCnUjhP3rtakAHdDGNTb9FqWrJO3jt613r9wgeY1VlMOlZsQvuW4A8wfnytIDqaJeOr5ziS94V1vRzD44j3GUdtMTupccTXe5czRUkes64TapHAInfpleMJwDvMdqMU9NDCKpEdSxUCazNR6Xv3Rkp4pb2X7e4ARI41jSFyyPXEuXXOnaLLoqA90WTo41bDnKNsuFKjBCvS7POol82wk3tEZ" />
+                <div className="w-full h-48 bg-[#e6f6ff] flex flex-col items-center justify-center gap-2 border-b border-blue-100">
+                  <div className="w-20 h-20 rounded-full bg-[#1565C0] text-white flex items-center justify-center text-2xl font-bold shadow-sm">
+                    AS
+                  </div>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#1565C0]">Cardiology Wing</span>
+                </div>
                 <div className="p-4 leading-4.5">
-                  <h4 className="text-lg font-semibold">Dr. Michael Chen</h4>
-                  <p className="text-sm text-secondary font-semibold mb-3">Lead Pharmacist</p>
+                  <h4 className="text-lg font-semibold">Dr. Ayesha Siddiqui</h4>
+                  <p className="text-sm text-secondary font-semibold mb-3">Cardiology &amp; OPD Lead</p>
                   <Link href="/login" className="block text-center w-full py-2 border border-primary text-primary font-bold rounded-full hover:bg-primary/10 transition-all cursor-pointer">View Portal Profile</Link>
                 </div>
               </div>
               {/* Specialist 3 */}
               <div className="bg-white rounded-xl shadow-md overflow-hidden hover:scale-[1.02] transition-transform">
-                <img alt="Surgical Lead" className="w-full h-48 object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuC59q2dd8x70uQiUeJHMK3R3EqX4NHJ8oHdsUW5ut0twlBjGtVayatsWSt3Z_ohg16Sw9lOipoJbnISKkrcWerHuCMuSjNFmlar7vsJs5B5rlkTFsoums6vAYSKuqNs5yjeHhdQGPUdfCITc9QSu9skvt8kV6--wKcyjjgEaUce8no2-TNlE01lUnbLzLpZW41vYD3rGpthrHFx7mnYu19TlWJZtRembIUPd1yOG7phE850d1NumnIyIO-nu6fXEsLJDw4ryrhqj7KW" />
+                <div className="w-full h-48 bg-[#e6f6ff] flex flex-col items-center justify-center gap-2 border-b border-blue-100">
+                  <div className="w-20 h-20 rounded-full bg-[#1565C0] text-white flex items-center justify-center text-2xl font-bold shadow-sm">
+                    AR
+                  </div>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#1565C0]">Neurology Wing</span>
+                </div>
                 <div className="p-4 leading-4.5">
-                  <h4 className="text-lg font-semibold">Dr. Elena Rodriguez</h4>
-                  <p className="text-sm text-secondary font-semibold mb-3">Surgical Director</p>
+                  <h4 className="text-lg font-semibold">Dr. Asim Raza</h4>
+                  <p className="text-sm text-secondary font-semibold mb-3">Neurology Specialist</p>
                   <Link href="/login" className="block text-center w-full py-2 border border-primary text-primary font-bold rounded-full hover:bg-primary/10 transition-all cursor-pointer">View Portal Profile</Link>
                 </div>
               </div>
               {/* Specialist 4 */}
               <div className="bg-white rounded-xl shadow-md overflow-hidden hover:scale-[1.02] transition-transform">
-                <img alt="Laboratory Head" className="w-full h-48 object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAIN1hDaWl_ZhRA2TP5v3VOdOFC4aBIwtg5JpuhykgrqC17_-RZGrKhS_1xSzNepSrXii-l7LNXsm2MMj0cKZ9mlzNBm04GrXvxQsxlSsOjEXsxUzCCa-383MwMyy2HpNHOjv9ldnGEC1myXsDdFBknbSTnS-Q9WjfHqQR1Y-7UQDDI3GvbFtINpGEaacypHtV0STmkjTm_pny0P1HDL_iVHHP7XoBQrCgPCJ_RedtjIpmoCQazLbbgPbEYjgYaSA2SICS7cL3hO6u0" />
+                <div className="w-full h-48 bg-[#e6f6ff] flex flex-col items-center justify-center gap-2 border-b border-blue-100">
+                  <div className="w-20 h-20 rounded-full bg-[#1565C0] text-white flex items-center justify-center text-2xl font-bold shadow-sm">
+                    MU
+                  </div>
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[#1565C0]">Central Dispensary</span>
+                </div>
                 <div className="p-4 leading-4.5">
-                  <h4 className="text-lg font-semibold">Dr. James Wilson</h4>
-                  <p className="text-sm text-secondary font-semibold mb-3">Lab Manager</p>
+                  <h4 className="text-lg font-semibold">Muhammad Usman, RPh</h4>
+                  <p className="text-sm text-secondary font-semibold mb-3">Chief Pharmacist</p>
                   <Link href="/login" className="block text-center w-full py-2 border border-primary text-primary font-bold rounded-full hover:bg-primary/10 transition-all cursor-pointer">View Portal Profile</Link>
                 </div>
               </div>
@@ -278,8 +338,8 @@ export default function Home() {
               <div className="flex items-center gap-4">
                 <div className="w-10 h-10 rounded-full bg-[#c7dde9]"></div>
                 <div>
-                  <h5 className="font-bold text-sm">Arthur Vance</h5>
-                  <p className="text-xs text-[#727783]">Hospital Administrator, City General</p>
+                  <h5 className="font-bold text-sm">Dr. Tariq Mahmood</h5>
+                  <p className="text-xs text-[#727783]">Medical Director, RoleMed Hospital</p>
                 </div>
               </div>
             </div>
@@ -305,8 +365,8 @@ export default function Home() {
               <div className="flex items-center gap-4">
                 <div className="w-10 h-10 rounded-full bg-[#c7dde9]"></div>
                 <div>
-                  <h5 className="font-bold text-sm">Dr. Linda K.</h5>
-                  <p className="text-xs text-[#727783]">Chief Medical Officer</p>
+                  <h5 className="font-bold text-sm">Dr. Ayesha Siddiqui</h5>
+                  <p className="text-xs text-[#727783]">Head of Cardiology, RoleMed Hospital</p>
                 </div>
               </div>
             </div>
@@ -319,7 +379,7 @@ export default function Home() {
             <div className="absolute inset-0 bg-gradient-to-r from-primary to-secondary opacity-40"></div>
             <div className="relative z-10">
               <h2 className="font-semibold text-2xl mb-1">Start Managing Your Hospital Digitally Today</h2>
-              <p className="text-[#dae5ff] max-w-2xl mx-auto mb-12">Join 500+ clinics and hospitals worldwide who have scaled their operations with our role-based precision management system.</p>
+              <p className="text-[#dae5ff] max-w-2xl mx-auto mb-12">Coordinate reception, clinical consultations, diagnostic lab testing, pharmacy dispensing, and billing from one unified portal.</p>
               <div className="flex flex-col sm:flex-row justify-center gap-3">
                 <Link 
                   href="/login" 

@@ -20,7 +20,6 @@ export async function GET(req, { params }) {
       'receptionist',
       'pharmacist',
       'lab-technician',
-      'patient',
     ]);
     if (auth instanceof NextResponse) return auth;
 
@@ -58,7 +57,6 @@ export async function PATCH(req, { params }) {
       'receptionist',
       'pharmacist',
       'lab-technician',
-      'patient',
     ]);
     if (auth instanceof NextResponse) return auth;
 

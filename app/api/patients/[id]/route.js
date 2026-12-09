@@ -12,9 +12,8 @@ import HospitalInvoice from '@/models/HospitalInvoice';
 
 export async function GET(req, { params }) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'receptionist', 'pharmacist', 'lab-technician', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor', 'receptionist', 'pharmacist', 'lab-technician']);
     if (auth instanceof NextResponse) return auth;
-    const { user } = auth;
 
     await connectDB();
     const { id } = await params;
@@ -29,17 +28,6 @@ export async function GET(req, { params }) {
         { success: false, error: 'Patient not found in registry' },
         { status: 404 }
       );
-    }
-
-    // BOLA / IDOR Verification: If user is a patient, they can ONLY access their own record
-    if (user.role === 'patient') {
-      const isOwner = user.patientId && (user.patientId.toUpperCase() === patient.patientId.toUpperCase() || user.patientId === patient._id.toString());
-      if (!isOwner) {
-        return NextResponse.json(
-          { success: false, error: 'Access denied. You may only view your own medical health record.' },
-          { status: 403, headers: { 'Cache-Control': 'no-store' } }
-        );
-      }
     }
 
     // Attach related clinical records and invoices in parallel

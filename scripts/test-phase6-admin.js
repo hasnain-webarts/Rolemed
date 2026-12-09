@@ -11,7 +11,7 @@ const connectDB = async () => {
 
 async function runTests() {
   console.log('====================================================');
-  console.log('🏥 ROLEMED RB-HMS: PHASE 6 ADMIN E2E TEST SUITE');
+  console.log('ROLEMED RB-HMS: PHASE 6 ADMIN E2E TEST SUITE');
   console.log('====================================================\n');
 
   let passed = 0;
@@ -19,10 +19,10 @@ async function runTests() {
 
   function assert(condition, message) {
     if (condition) {
-      console.log(`  ✅ [PASS] ${message}`);
+      console.log(`  [PASS] ${message}`);
       passed++;
     } else {
-      console.error(`  ❌ [FAIL] ${message}`);
+      console.error(`  [FAIL] ${message}`);
       failed++;
     }
   }
@@ -46,7 +46,7 @@ async function runTests() {
   const LabOrder = getModel('LabOrder');
 
   // Test 1: Check absence of mock data arrays in Admin frontend files
-  console.log('🧪 TEST 1: Verify Zero Mock Data in Admin Frontend Files');
+  console.log('TEST 1: Verify Zero Mock Data in Admin Frontend Files');
   const adminDir = path.join(__dirname, '../app/dashboard/admin');
   const adminSubdirs = ['', 'staff', 'doctor', 'patient', 'appointments', 'pharmacy', 'laboratory', 'duty-rosters', 'audit-logs', 'reports', 'profile'];
   
@@ -68,14 +68,14 @@ async function runTests() {
   assert(!foundMock, 'All admin dashboard pages have zero mock data variables');
 
   // Test 2: Verify Currency in Reports & Admin overview is in PKR (No hardcoded '$' in reports)
-  console.log('\n🧪 TEST 2: Verify Strict PKR Standard');
+  console.log('\nTEST 2: Verify Strict PKR Standard');
   const reportsPagePath = path.join(adminDir, 'reports/page.js');
   const reportsContent = fs.readFileSync(reportsPagePath, 'utf8');
   const hasDollarSignMock = reportsContent.includes('$84,920') || reportsContent.includes('$428,950');
   assert(!hasDollarSignMock, 'Admin reports page eliminated all mock dollar financials ($84,920 / $428,950)');
 
   // Test 3: Revenue Consolidation in PKR
-  console.log('\n🧪 TEST 3: Consolidated Realized Hospital Revenue in PKR');
+  console.log('\nTEST 3: Consolidated Realized Hospital Revenue in PKR');
   const [pharmacyInvoices, labInvoices] = await Promise.all([
     PharmacyInvoice.find({ paymentStatus: 'Paid' }).lean(),
     LabInvoice.find({ paymentStatus: 'Paid' }).lean(),
@@ -91,7 +91,7 @@ async function runTests() {
   assert(totalHospitalRev >= 0, `Consolidated Hospital Revenue is non-negative and properly aggregated (Rs. ${totalHospitalRev})`);
 
   // Test 4: DutyRoster Model CRUD
-  console.log('\n🧪 TEST 4: Duty Roster Model CRUD Operations');
+  console.log('\nTEST 4: Duty Roster Model CRUD Operations');
   const testStaff = await User.findOne({ role: { $in: ['doctor', 'nurse', 'staff', 'admin'] } });
   assert(!!testStaff, 'Found active hospital personnel to test duty assignment');
 
@@ -126,7 +126,7 @@ async function runTests() {
   assert(!deletedShift, 'Deleted test duty roster from MongoDB');
 
   // Test 5: AuditLog Model Operations
-  console.log('\n🧪 TEST 5: AuditLog Event Creation & Query');
+  console.log('\nTEST 5: AuditLog Event Creation & Query');
   const testLog = await AuditLog.create({
     action: 'CREATE',
     module: 'System',
@@ -148,7 +148,7 @@ async function runTests() {
   assert(true, 'Cleaned up temporary test audit log');
 
   // Test 6: Staff Onboarding Sequential ID generation
-  console.log('\n🧪 TEST 6: Staff Sequential ID generation & Password Hashing');
+  console.log('\nTEST 6: Staff Sequential ID generation & Password Hashing');
   const testEmail = `test_doc_${Date.now()}@rolemed.org`;
   const plainPassword = 'DoctorPassword123!';
   const hashedPassword = await bcrypt.hash(plainPassword, 10);
@@ -177,7 +177,7 @@ async function runTests() {
   assert(true, 'Cleaned up temporary doctor account');
 
   // Test 7: Profile Persistence (Office & Admin Updates)
-  console.log('\n🧪 TEST 7: Admin Profile Persistence');
+  console.log('\nTEST 7: Admin Profile Persistence');
   const adminUser = await User.findOne({ role: 'admin' });
   if (adminUser) {
     const originalOffice = adminUser.office || 'Suite 501, Executive Tower';
@@ -195,7 +195,7 @@ async function runTests() {
   }
 
   console.log('\n====================================================');
-  console.log(`🏁 TEST RESULTS: ${passed} PASSED | ${failed} FAILED`);
+  console.log(`TEST RESULTS: ${passed} PASSED | ${failed} FAILED`);
   console.log('====================================================\n');
 
   await mongoose.disconnect();

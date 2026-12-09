@@ -21,6 +21,7 @@ import {
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
 import PatientDossierPrintModal from '@/components/PatientDossierPrintModal';
+import { formatLabReportEntries, formatReferringDoctor } from '@/lib/labCatalogUtils';
 
 export default function DiagnosticsReports() {
   const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'critical' | 'routine'
@@ -28,6 +29,7 @@ export default function DiagnosticsReports() {
   const [selectedReport, setSelectedReport] = useState(null);
   const [dossierPatientId, setDossierPatientId] = useState(null);
   const [reports, setReports] = useState([]);
+  const [catalogTests, setCatalogTests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -36,10 +38,19 @@ export default function DiagnosticsReports() {
     async function loadReports() {
       setLoading(true);
       try {
-        const res = await fetch('/api/lab-orders?status=Completed&limit=150', { cache: 'no-store' });
-        const data = await res.json();
-        if (!ignore && data.success) {
-          setReports(data.labOrders || []);
+        const [ordersRes, catalogRes] = await Promise.all([
+          fetch('/api/lab-orders?status=Completed&limit=150', { cache: 'no-store' }),
+          fetch('/api/lab/tests', { cache: 'no-store' }).catch(() => null),
+        ]);
+        const data = await ordersRes.json();
+        const catalogData = catalogRes ? await catalogRes.json().catch(() => null) : null;
+        if (!ignore) {
+          if (data.success) {
+            setReports(data.labOrders || []);
+          }
+          if (catalogData?.success && Array.isArray(catalogData.tests)) {
+            setCatalogTests(catalogData.tests);
+          }
         }
       } catch (err) {
         console.error('Error fetching completed lab reports:', err);
@@ -250,8 +261,8 @@ export default function DiagnosticsReports() {
                         <span className="font-mono text-outline">{rep.patientId}</span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-outline text-[11px]">Doctor:</span>
-                        <span className="text-outline">{rep.doctorName || 'Dr. Sarah Johnson'}</span>
+                        <span className="text-outline text-[11px]">Referred By:</span>
+                        <span className="text-outline">{formatReferringDoctor(rep.doctorName)}</span>
                       </div>
                     </div>
 
@@ -273,20 +284,26 @@ export default function DiagnosticsReports() {
 
                     <div className="flex items-center gap-1.5">
                       <Link
-                        href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(rep.orderId || rep._id)}&patientId=${encodeURIComponent(rep.patientId || '')}`}
+                        href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(rep.orderId || rep._id)}&patientId=${encodeURIComponent(rep.patientId || '')}${rep.consultationId ? `&consultationId=${encodeURIComponent(rep.consultationId)}` : ''}`}
                         className={`cursor-pointer px-2.5 py-1.5 rounded-xl border font-bold text-xs transition-all flex items-center gap-1 ${
-                          rep.billingStatus === 'Paid'
+                          rep.billingStatus === 'Paid' || rep.billingStatus === 'Waived'
                             ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                             : 'border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container'
                         }`}
                         title="Invoice & Settlement Desk"
                       >
                         <Receipt className="w-3.5 h-3.5 text-primary" />
-                        <span>{rep.billingStatus === 'Paid' ? 'Paid' : 'Bill'}</span>
+                        <span>{rep.billingStatus === 'Paid' ? 'Paid' : rep.billingStatus === 'Waived' ? 'Waived' : 'Bill'}</span>
                       </Link>
                       <button
                         type="button"
-                        onClick={() => setDossierPatientId(rep.patientId)}
+                        onClick={() => {
+                          if (rep.patientId === 'WALK-IN') {
+                            setSelectedReport(rep);
+                          } else {
+                            setDossierPatientId(rep.patientId);
+                          }
+                        }}
                         className="cursor-pointer px-2.5 py-1.5 rounded-xl border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container font-bold text-xs transition-all flex items-center gap-1"
                         title="Print Diagnostic Report & Dossier"
                       >
@@ -364,7 +381,7 @@ export default function DiagnosticsReports() {
                   </div>
                   <div>
                     <span className="text-[10px] text-outline uppercase font-semibold block">Referred By</span>
-                    <span className="font-semibold text-on-surface">{selectedReport.doctorName || 'Dr. Sarah Johnson'}</span>
+                    <span className="font-semibold text-on-surface">{formatReferringDoctor(selectedReport.doctorName)}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-outline uppercase font-semibold block">Specimen</span>
@@ -384,37 +401,45 @@ export default function DiagnosticsReports() {
                 </div>
 
                 {/* Structured Metrics Table (if any) */}
-                {selectedReport.resultMetrics && Object.keys(selectedReport.resultMetrics).length > 0 && (
-                  <div className="space-y-1.5">
-                    <span className="text-[11px] font-bold text-outline uppercase tracking-wider block">
-                      Observed Laboratory Parameters
-                    </span>
-                    <div className="border border-outline-variant/15 rounded-xl overflow-hidden">
-                      <table className="w-full text-left">
-                        <thead className="bg-surface-container/50 text-[10px] text-outline font-bold">
-                          <tr>
-                            <th className="p-2.5">Parameter Metric</th>
-                            <th className="p-2.5">Observed Value</th>
-                            <th className="p-2.5 text-right">Verification Status</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-outline-variant/10">
-                          {Object.entries(selectedReport.resultMetrics).map(([param, val]) => (
-                            <tr key={param} className="hover:bg-surface-container/30">
-                              <td className="p-2.5 font-mono uppercase font-bold text-primary">{param}</td>
-                              <td className="p-2.5 font-bold text-on-surface">{String(val)}</td>
-                              <td className="p-2.5 text-right">
-                                <span className="text-[10px] text-emerald-600 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                                  In Range / Logged
-                                </span>
-                              </td>
+                {(() => {
+                  const formattedEntry = formatLabReportEntries([selectedReport], catalogTests)[0];
+                  const metricRows = formattedEntry?.metricRows || [];
+                  if (metricRows.length === 0) return null;
+
+                  return (
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-bold text-outline uppercase tracking-wider block">
+                        Observed Laboratory Parameters
+                      </span>
+                      <div className="border border-outline-variant/15 rounded-xl overflow-hidden">
+                        <table className="w-full text-left">
+                          <thead className="bg-surface-container/50 text-[10px] text-outline font-bold">
+                            <tr>
+                              <th className="p-2.5">Parameter Metric</th>
+                              <th className="p-2.5">Observed Value</th>
+                              <th className="p-2.5">Normal Reference</th>
+                              <th className="p-2.5 text-right">Status</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y divide-outline-variant/10">
+                            {metricRows.map((row) => (
+                              <tr key={row.name} className="hover:bg-surface-container/30">
+                                <td className="p-2.5 font-bold text-primary">{row.name}</td>
+                                <td className="p-2.5 font-bold text-on-surface">{row.value}</td>
+                                <td className="p-2.5 text-outline">{row.referenceRange || '—'}</td>
+                                <td className="p-2.5 text-right">
+                                  <span className="text-[10px] text-emerald-600 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
+                                    Recorded
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* Pathological Findings Text */}
                 <div className="space-y-1.5">
@@ -432,7 +457,7 @@ export default function DiagnosticsReports() {
                   <div>
                     <p className="text-[10px] text-outline">Digitally Signed &amp; Dispatched By:</p>
                     <p className="font-bold text-on-surface">
-                      {selectedReport.processedBy || 'Elena Rostova, MLT / Specialist in Blood Banking'}
+                      {selectedReport.processedBy || 'Laboratory Technologist'}
                     </p>
                     <p className="text-[9px] text-outline">RoleMed Hospital Department of Clinical Laboratories</p>
                   </div>
@@ -447,14 +472,25 @@ export default function DiagnosticsReports() {
 
                 {/* Footer Controls */}
                 <div className="pt-2 flex items-center justify-between border-t border-outline-variant/10">
-                  <button
-                    type="button"
-                    onClick={() => setDossierPatientId(selectedReport.patientId)}
-                    className="cursor-pointer px-4 py-2 border border-outline-variant/30 rounded-xl font-bold hover:bg-surface-container flex items-center gap-1.5 text-primary transition-colors"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    Print Diagnostic Certificate &amp; Dossier
-                  </button>
+                  {selectedReport.patientId === 'WALK-IN' ? (
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="cursor-pointer px-4 py-2 border border-outline-variant/30 rounded-xl font-bold hover:bg-surface-container flex items-center gap-1.5 text-primary transition-colors"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print Diagnostic Certificate
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setDossierPatientId(selectedReport.patientId)}
+                      className="cursor-pointer px-4 py-2 border border-outline-variant/30 rounded-xl font-bold hover:bg-surface-container flex items-center gap-1.5 text-primary transition-colors"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print Diagnostic Certificate &amp; Dossier
+                    </button>
+                  )}
 
                   <button
                     type="button"

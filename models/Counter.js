@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 /**
- * Atomic Monotonic Sequence Counter Model (RM-DATA-003)
+ * Atomic Monotonic Sequence Counter Model
  * Guarantees zero ID collision under concurrent write operations via atomic MongoDB $inc operations.
  */
 const CounterSchema = new mongoose.Schema(
@@ -22,7 +22,7 @@ const CounterSchema = new mongoose.Schema(
 
 /**
  * Atomically increments and retrieves the next sequential identifier.
- * Automatically synchronizes with existing collection maximum if counter is freshly initialized.
+ * Clamps the counter floor to (seedFloor - 1) before incrementing; does not inspect target collections.
  *
  * @param {string} counterId - Unique counter identifier (e.g. 'patientId', 'appointmentId')
  * @param {Object} [options]

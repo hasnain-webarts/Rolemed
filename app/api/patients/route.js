@@ -12,9 +12,8 @@ import escapeRegex from '@/lib/escapeRegex';
 
 export async function GET(req) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'receptionist', 'pharmacist', 'lab-technician', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor', 'receptionist', 'pharmacist', 'lab-technician']);
     if (auth instanceof NextResponse) return auth;
-    const { user } = auth;
 
     await connectDB();
     const { searchParams } = new URL(req.url);
@@ -24,11 +23,6 @@ export async function GET(req) {
     const { page, limit, skip } = parsePaginationParams(searchParams, 100, 200);
 
     const query = {};
-
-    // Patient role scoping (patients can only see their own records)
-    if (user.role === 'patient') {
-      query.patientId = user.patientId || 'NONE';
-    }
 
     if (status) {
       query.status = status;

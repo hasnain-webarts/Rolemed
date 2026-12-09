@@ -8,12 +8,12 @@ const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI || 'mongodb:/
 
 async function runPricingAndBillingVerification() {
   console.log('====================================================');
-  console.log('🧪 Starting Pharmacy Pack Pricing, Invoicing & Add-On Test Suite (PKR)');
+  console.log('Starting Pharmacy Pack Pricing, Invoicing & Add-On Test Suite (PKR)');
   console.log('====================================================\n');
 
   try {
     await mongoose.connect(MONGO_URI);
-    console.log('✓ Connected to MongoDB');
+    console.log('[OK] Connected to MongoDB');
 
     const db = mongoose.connection.db;
     const medicinesCollection = db.collection('medicines');
@@ -83,7 +83,7 @@ async function runPricingAndBillingVerification() {
     if (unitPrice1 !== 45 || unitPrice2 !== 10) {
       throw new Error('Unit price calculation mismatch');
     }
-    console.log('  ✓ Test 1 Passed: Pack pricing and unit price synchronization validated.\n');
+    console.log('  [OK] Test 1 Passed: Pack pricing and unit price synchronization validated.\n');
 
     // 2. Prescription with Customer Add-on & Calculation in PKR
     const testRxId = 'RX-TEST-PKR-01';
@@ -125,8 +125,8 @@ async function runPricingAndBillingVerification() {
     const testRx = {
       prescriptionId: testRxId,
       patientId: 'PAT-001',
-      patientName: 'John Doe',
-      doctorName: 'Dr. Sarah Johnson',
+      patientName: 'Ahmed Raza',
+      doctorName: 'Dr. Ayesha Siddiqui',
       drugs: rxDrugs,
       totalAmount: grandTotal,
       paymentStatus: 'Unpaid',
@@ -144,7 +144,7 @@ async function runPricingAndBillingVerification() {
     if (grandTotal !== 550) {
       throw new Error(`Expected PKR 550, got ${grandTotal}`);
     }
-    console.log('  ✓ Test 2 Passed: Prescription and add-on pricing calculated accurately.\n');
+    console.log('  [OK] Test 2 Passed: Prescription and add-on pricing calculated accurately.\n');
 
     // 3. Automated Dispensation & Stock Deduction for Doctor Items + Customer Add-Ons
     console.log('[Test 3] Simulating dispensation of doctor items and customer add-on...');
@@ -170,7 +170,7 @@ async function runPricingAndBillingVerification() {
     if (checkMed1.stockQuantity !== 90 || checkMed2.stockQuantity !== 50) {
       throw new Error('Stock deduction failure for dispensed items');
     }
-    console.log('  ✓ Test 3 Passed: Both prescribed item and customer requested add-on decremented properly.\n');
+    console.log('  [OK] Test 3 Passed: Both prescribed item and customer requested add-on decremented properly.\n');
 
     // 4. Pharmacy Invoice Compilation (Pack and Unit Billing in PKR)
     const testInvId = 'PH-INV-TEST-01';
@@ -246,23 +246,23 @@ async function runPricingAndBillingVerification() {
     if (checkMed1AfterInv.stockQuantity !== 70 || checkMed2AfterInv.stockQuantity !== 45) {
       throw new Error('Stock deduction failure for invoice items');
     }
-    console.log('  ✓ Test 4 Passed: Pharmacy invoice calculation and stock reduction validated.\n');
+    console.log('  [OK] Test 4 Passed: Pharmacy invoice calculation and stock reduction validated.\n');
 
     // 5. Cleanup Test Records
     await medicinesCollection.deleteMany({ sku: { $in: [testSku1, testSku2] } });
     await prescriptionsCollection.deleteOne({ prescriptionId: testRxId });
     await invoicesCollection.deleteOne({ invoiceId: testInvId });
     console.log('[Test 5] Successfully cleaned up temporary test artifacts.');
-    console.log('  ✓ Test 5 Passed.\n');
+    console.log('  [OK] Test 5 Passed.\n');
 
     console.log('====================================================');
-    console.log('🎉 ALL PACK PRICING, INVOICING & ADD-ON TESTS PASSED (PKR)!');
+    console.log('[OK] ALL PACK PRICING, INVOICING & ADD-ON TESTS PASSED (PKR)!');
     console.log('====================================================');
 
     await mongoose.disconnect();
     process.exit(0);
   } catch (err) {
-    console.error('❌ Verification failed:', err);
+    console.error('[ERR] Verification failed:', err);
     if (mongoose.connection) {
       await mongoose.disconnect();
     }

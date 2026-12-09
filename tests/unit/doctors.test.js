@@ -52,7 +52,7 @@ describe('Clinical Doctors & Staff Directory Route Handlers', () => {
       expect(firstDoc.password).toBeUndefined();
     });
 
-    it('allows patient to query doctors directory with HTTP 200', async () => {
+    it('rejects decommissioned patient role with HTTP 403', async () => {
       const req = new Request('http://localhost:3000/api/doctors', {
         method: 'GET',
         headers: new Headers({
@@ -64,11 +64,10 @@ describe('Clinical Doctors & Staff Directory Route Handlers', () => {
       });
 
       const res = await getDoctors(req);
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(403);
 
       const data = await res.json();
-      expect(data.success).toBe(true);
-      expect(Array.isArray(data.doctors)).toBe(true);
+      expect(data.success).toBe(false);
     });
   });
 

@@ -12,7 +12,6 @@ import {
   AlertCircle,
   Save,
   RefreshCw,
-  Sparkles,
   ArrowRight,
   Sliders,
   Check,
@@ -617,7 +616,7 @@ export default function AdminBillingRulesPage() {
 
             {/* Dynamic Real-Time Workflow Summary */}
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-start gap-3">
-              <Sparkles className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+              <Sliders className="w-4 h-4 text-primary shrink-0 mt-0.5" />
               <div className="leading-relaxed">
                 <span className="font-bold text-slate-800 block text-xs">Active Routing Summary:</span>
                 <p className="mt-0.5">{getRoutingSummary()}</p>

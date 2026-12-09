@@ -29,7 +29,7 @@ function ReceptionistSidebar({ isOpen, onClose }) {
         return () => { isMounted = false; };
     }, []);
 
-    const userName = session?.user?.name || "Mike Miller";
+    const userName = session?.user?.name || "Front Desk Officer";
     const userRole = session?.user?.role || "receptionist";
 
     const mainLinks = [

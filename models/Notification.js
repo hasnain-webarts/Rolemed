@@ -45,6 +45,7 @@ const NotificationSchema = new mongoose.Schema(
         'APPOINTMENT_CONFIRMATION',
         'APPOINTMENT_RESCHEDULED',
         'APPOINTMENT_REMINDER',
+        'LAB_ORDER_CONFIRMED',
         'LAB_REPORT_READY',
         'LAB_PAYMENT_PENDING',
         'INPATIENT_ADMISSION',

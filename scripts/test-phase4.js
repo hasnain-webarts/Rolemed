@@ -8,12 +8,12 @@ const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI || 'mongodb:/
 
 async function runPhase4Verification() {
   console.log('====================================================');
-  console.log('🧪 Starting Phase 4 Pharmacy & Formulary E2E Test Suite');
+  console.log('Starting Phase 4 Pharmacy & Formulary E2E Test Suite');
   console.log('====================================================\n');
 
   try {
     await mongoose.connect(MONGO_URI);
-    console.log('✓ Connected to MongoDB');
+    console.log('[OK] Connected to MongoDB');
 
     const db = mongoose.connection.db;
     const medicinesCollection = db.collection('medicines');
@@ -25,7 +25,7 @@ async function runPhase4Verification() {
     if (totalMeds < 15) {
       throw new Error(`Expected at least 15 seeded medicines, found ${totalMeds}`);
     }
-    console.log('  ✓ Test 1 Passed: Formulary adequately populated.\n');
+    console.log('  [OK] Test 1 Passed: Formulary adequately populated.\n');
 
     // 2. Check SKU generation & Unique Index
     const testSku = 'MED-TEST-999';
@@ -56,7 +56,7 @@ async function runPhase4Verification() {
     if (!insertedMed || insertedMed.stockQuantity !== 50) {
       throw new Error('Inserted medicine stock quantity mismatch');
     }
-    console.log('  ✓ Test 2 Passed: Formulation registered with initial stock 50.\n');
+    console.log('  [OK] Test 2 Passed: Formulation registered with initial stock 50.\n');
 
     // 3. Stock Adjustment (+15)
     await medicinesCollection.updateOne(
@@ -68,7 +68,7 @@ async function runPhase4Verification() {
     if (adjustedMed.stockQuantity !== 65) {
       throw new Error(`Expected 65 stock, got ${adjustedMed.stockQuantity}`);
     }
-    console.log('  ✓ Test 3 Passed: Stock adjustment atomic and accurate.\n');
+    console.log('  [OK] Test 3 Passed: Stock adjustment atomic and accurate.\n');
 
     // 4. Automated Dispensation & Stock Deduction
     const testRxId = 'RX-TEST-PHASE4';
@@ -77,8 +77,8 @@ async function runPhase4Verification() {
     const testRx = {
       prescriptionId: testRxId,
       patientId: 'PAT-001',
-      patientName: 'John Doe',
-      doctorName: 'Dr. Sarah Johnson',
+      patientName: 'Ahmed Raza',
+      doctorName: 'Dr. Ayesha Siddiqui',
       drugs: [
         {
           name: 'Aztreonam 1g Injection',
@@ -126,22 +126,22 @@ async function runPhase4Verification() {
     if (dispensedRx.status !== 'Dispensed' || medAfterDispense.stockQuantity !== 55) {
       throw new Error(`Expected 55 units remaining, got ${medAfterDispense.stockQuantity}`);
     }
-    console.log('  ✓ Test 4 Passed: Dispensation successfully triggered automated inventory decrement.\n');
+    console.log('  [OK] Test 4 Passed: Dispensation successfully triggered automated inventory decrement.\n');
 
     // 5. Cleanup Test Records
     await medicinesCollection.deleteOne({ sku: testSku });
     await prescriptionsCollection.deleteOne({ prescriptionId: testRxId });
     console.log('[Test 5] Cleanup: Successfully cleaned up temporary test artifacts.');
-    console.log('  ✓ Test 5 Passed.\n');
+    console.log('  [OK] Test 5 Passed.\n');
 
     console.log('====================================================');
-    console.log('🎉 ALL PHASE 4 FORMULARY VERIFICATION TESTS PASSED!');
+    console.log('[OK] ALL PHASE 4 FORMULARY VERIFICATION TESTS PASSED!');
     console.log('====================================================');
 
     await mongoose.disconnect();
     process.exit(0);
   } catch (error) {
-    console.error('❌ Verification test failed:', error);
+    console.error('[ERR] Verification test failed:', error);
     if (mongoose.connection) {
       await mongoose.disconnect();
     }

@@ -190,7 +190,7 @@ export default function AppointmentsPage() {
           patientId: selectedPatientId,
           doctorId: selectedDoctorId,
           patientName: pat?.name || 'Registered Patient',
-          doctorName: doc?.name || 'Dr. Sarah Johnson',
+          doctorName: doc?.name || 'Attending Physician',
           date: aptDate,
           time: aptTime,
           reason: aptReason.trim() || 'General Medical Consultation',
@@ -398,7 +398,7 @@ export default function AppointmentsPage() {
                         <span className="text-[10px] text-outline font-mono">{apt.patientId}</span>
                       </td>
                       <td className="p-3.5 font-medium text-on-surface">
-                        {apt.doctorName || 'Dr. Sarah Johnson'}
+                        {apt.doctorName || 'Attending Physician'}
                       </td>
                       <td className="p-3.5">
                         <span className="font-semibold text-on-surface block">{apt.date}</span>

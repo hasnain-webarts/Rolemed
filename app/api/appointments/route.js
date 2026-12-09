@@ -20,9 +20,8 @@ const NO_CACHE_HEADERS = {
 
 export async function GET(req) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'receptionist', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor', 'receptionist']);
     if (auth instanceof NextResponse) return auth;
-    const { user } = auth;
 
     await connectDB();
     const { searchParams } = new URL(req.url);
@@ -35,11 +34,6 @@ export async function GET(req) {
     const { page, limit, skip } = parsePaginationParams(searchParams, 100, 200);
 
     const query = {};
-
-    // Scoping for patient role
-    if (user.role === 'patient') {
-      query.patientId = user.patientId || 'NONE';
-    }
 
     // Today's date reference in YYYY-MM-DD
     const todayStr = new Date().toISOString().split('T')[0];
@@ -103,7 +97,7 @@ export async function GET(req) {
 
 export async function POST(req) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'receptionist', 'doctor', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'receptionist', 'doctor']);
     if (auth instanceof NextResponse) return auth;
 
     await connectDB();

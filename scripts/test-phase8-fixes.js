@@ -17,7 +17,7 @@ const adminHeaders = {
 
 async function runTests() {
   console.log('====================================================');
-  console.log('🧪 Starting Phase 8 Bug Fixes & Clinical EHR Verification');
+  console.log('Starting Phase 8 Bug Fixes & Clinical EHR Verification');
   console.log('====================================================\n');
 
   let passed = 0;
@@ -26,10 +26,10 @@ async function runTests() {
   function assert(condition, message) {
     total++;
     if (condition) {
-      console.log(`✅ [PASS] ${message}`);
+      console.log(`[PASS] ${message}`);
       passed++;
     } else {
-      console.error(`❌ [FAIL] ${message}`);
+      console.error(`[FAIL] ${message}`);
     }
   }
 
@@ -220,24 +220,19 @@ async function runTests() {
     assert(collisionData.error?.includes('occupied'), 'Error message clearly indicates bed is occupied');
     console.log(`Bed collision prevention verified for ${testWard} (${testBed}).\n`);
 
-    // TEST 7: Patient Portal Account & Records Integrity
-    console.log('--- Test 7: Patient Portal Account & Record Access ---');
-    const patientUser = await User.findOne({ email: 'patient@rolemed.org' });
-    assert(patientUser !== null, 'Patient demo user exists in database');
-    assert(patientUser?.role === 'patient', 'Patient user has role "patient"');
-    assert(patientUser?.patientId === 'PAT-001', 'Patient user is linked to patientId PAT-001');
-
-    const patientRecordsRes = await fetch(`${BASE_URL}/api/patients/${patientUser.patientId}`, {
+    // TEST 7: Decommissioned Patient Portal Role Rejection
+    console.log('--- Test 7: Decommissioned Patient Portal Access Enforcement ---');
+    const portalDeniedRes = await fetch(`${BASE_URL}/api/patients/PAT-001`, {
       headers: {
         ...adminHeaders,
         'x-user-role': 'patient',
-        'x-patient-id': patientUser.patientId,
+        'x-patient-id': 'PAT-001',
       },
     });
-    const patientRecordsData = await patientRecordsRes.json();
-    assert(patientRecordsData.success === true, 'Patient portal can fetch EHR records');
-    assert(patientRecordsData.patient?.name !== undefined, 'Patient portal receives correct personal identity');
-    console.log(`Patient Portal verified for ${patientUser.name} (${patientUser.patientId}).\n`);
+    const portalDeniedData = await portalDeniedRes.json();
+    assert(portalDeniedRes.status === 403, 'Decommissioned patient role is rejected with HTTP 403');
+    assert(portalDeniedData.success === false, 'Decommissioned patient portal returns failure payload');
+    console.log('Patient Portal decommission enforcement verified (HTTP 403).\n');
 
     // Clean up test data
     if (pendingAptId) {
@@ -261,14 +256,14 @@ async function runTests() {
   }
 
   console.log('====================================================');
-  console.log(`📊 Test Results: ${passed} / ${total} Passed (${Math.round((passed / total) * 100)}%)`);
+  console.log(`Test Results: ${passed} / ${total} Passed (${Math.round((passed / total) * 100)}%)`);
   console.log('====================================================');
 
   if (passed === total) {
-    console.log('🎉 ALL PHASE 8 FIXES VERIFIED SUCCESSFULLY!');
+    console.log('[OK] ALL PHASE 8 FIXES VERIFIED SUCCESSFULLY!');
     process.exit(0);
   } else {
-    console.error('⚠️ Some tests failed. Please review the output above.');
+    console.error('[WARN] Some tests failed. Please review the output above.');
     process.exit(1);
   }
 }

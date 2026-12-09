@@ -17,6 +17,7 @@ import {
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
 import Link from 'next/link';
+import { formatReferringDoctor } from '@/lib/labCatalogUtils';
 
 export default function LabTechnicianDashboard() {
   const [requests, setRequests] = useState([]);
@@ -71,7 +72,7 @@ export default function LabTechnicianDashboard() {
               pendingItems.slice(0, 5).map((p) => ({
                 id: p.orderId,
                 patient: p.patientName,
-                doctor: p.doctorName || 'Dr. Sarah Johnson',
+                doctor: p.doctorName || 'Attending Physician',
                 test: p.testName,
                 time: p.date,
                 status: p.status,
@@ -98,10 +99,10 @@ export default function LabTechnicianDashboard() {
           }
 
           setStats({
-            pending: pendingCount,
-            inProgress: inProgCount,
-            completed: compCount,
-            critical: critCount,
+            pending: ordersData.stats?.pending ?? pendingCount,
+            inProgress: ordersData.stats?.inProgress ?? inProgCount,
+            completed: ordersData.stats?.completed ?? compCount,
+            critical: ordersData.stats?.critical ?? critCount,
             revenuePKR: totalRev,
           });
         }
@@ -249,7 +250,7 @@ export default function LabTechnicianDashboard() {
                           </div>
                           <h3 className="font-bold text-sm text-on-surface">{item.patient}</h3>
                           <p className="text-xs text-outline">
-                            Test: <span className="font-semibold text-primary">{item.test}</span> • Dr. {item.doctor}
+                            Test: <span className="font-semibold text-primary">{item.test}</span> • {formatReferringDoctor(item.doctor)}
                           </p>
                         </div>
                       </div>

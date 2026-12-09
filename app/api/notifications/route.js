@@ -17,7 +17,7 @@ const NO_CACHE_HEADERS = {
  * GET /api/notifications
  * Retrieves notifications for the authenticated session.
  * Admins can inspect hospital-wide outbox or filter by recipient.
- * Other roles (Doctor, Receptionist, Patient, etc.) are strictly scoped to their own alerts.
+ * Staff roles (Doctor, Receptionist, Pharmacist, Lab Technician) see alerts addressed to their user ID or their role group.
  */
 export async function GET(req) {
   try {
@@ -27,7 +27,6 @@ export async function GET(req) {
       'receptionist',
       'pharmacist',
       'lab-technician',
-      'patient',
     ]);
     if (auth instanceof NextResponse) return auth;
     const { user } = auth;
@@ -49,9 +48,6 @@ export async function GET(req) {
       if (roleFilter && roleFilter.toLowerCase() !== 'all') {
         query.recipientRole = roleFilter.toLowerCase();
       }
-    } else if (user.role === 'patient') {
-      // Patient only sees their own notifications
-      query.recipientId = user.patientId || 'NONE';
     } else {
       // Staff/Doctor sees notifications matching their ID or role
       query.$or = [
@@ -131,7 +127,6 @@ export async function PATCH(req) {
       'receptionist',
       'pharmacist',
       'lab-technician',
-      'patient',
     ]);
     if (auth instanceof NextResponse) return auth;
     const { user } = auth;
@@ -139,9 +134,7 @@ export async function PATCH(req) {
     await connectDB();
 
     const filter = {};
-    if (user.role === 'patient') {
-      filter.recipientId = user.patientId;
-    } else if (user.role !== 'admin') {
+    if (user.role !== 'admin') {
       filter.$or = [
         { recipientId: user.employeeId || String(user._id) },
         { recipientEmail: user.email?.toLowerCase() },

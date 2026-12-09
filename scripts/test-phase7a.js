@@ -9,7 +9,7 @@ const connectDB = async () => {
 
 async function runTests() {
   console.log('====================================================');
-  console.log('🏥 ROLEMED RB-HMS: PHASE 7A E2E TEST SUITE');
+  console.log('ROLEMED RB-HMS: PHASE 7A E2E TEST SUITE');
   console.log('====================================================\n');
 
   let passed = 0;
@@ -17,10 +17,10 @@ async function runTests() {
 
   function assert(condition, message) {
     if (condition) {
-      console.log(`  ✅ [PASS] ${message}`);
+      console.log(`  [PASS] ${message}`);
       passed++;
     } else {
-      console.error(`  ❌ [FAIL] ${message}`);
+      console.error(`  [FAIL] ${message}`);
       failed++;
     }
   }
@@ -38,7 +38,7 @@ async function runTests() {
   const AuditLog = getModel('AuditLog');
 
   // Test 1: Check absence of mock data in the 4 modified frontend files
-  console.log('🧪 TEST 1: Verify Zero Mock Data in Phase 7A Files');
+  console.log('TEST 1: Verify Zero Mock Data in Phase 7A Files');
   const filesToCheck = [
     'app/dashboard/receptionist/duties/page.js',
     'app/dashboard/doctor/schedule/page.js',
@@ -62,7 +62,7 @@ async function runTests() {
   }
 
   // Test 2: User Model Schema Validation
-  console.log('\n🧪 TEST 2: User Schema Supports Phase 7A Fields');
+  console.log('\nTEST 2: User Schema Supports Phase 7A Fields');
   const doc = await User.findOne({ role: 'doctor' });
   assert(!!doc, 'Found active doctor account in MongoDB');
 
@@ -76,7 +76,7 @@ async function runTests() {
   assert(reloadedDoc.bio.includes('Cardiologist'), 'Doctor bio persisted to MongoDB');
 
   // Test 3: Receptionist Profile Persistence
-  console.log('\n🧪 TEST 3: Receptionist Profile Persistence');
+  console.log('\nTEST 3: Receptionist Profile Persistence');
   const rec = await User.findOne({ role: 'receptionist' });
   assert(!!rec, 'Found active receptionist account in MongoDB');
 
@@ -89,7 +89,7 @@ async function runTests() {
   assert(reloadedRec.phone === '+92 300 9876543', `Phone direct line persisted: ${reloadedRec.phone}`);
 
   // Test 4: Doctor Schedule & Leave Management
-  console.log('\n🧪 TEST 4: Doctor Schedule & Leave Persistence');
+  console.log('\nTEST 4: Doctor Schedule & Leave Persistence');
   const testSchedule = [
     { day: 'Monday', active: true, start: '10:00 AM', end: '06:00 PM', slotDuration: '20 mins' },
     { day: 'Tuesday', active: true, start: '10:00 AM', end: '06:00 PM', slotDuration: '20 mins' },
@@ -114,7 +114,7 @@ async function runTests() {
   assert(verifiedDoc.isOnCall === false, 'Emergency On-Call status toggle persisted as false in MongoDB');
 
   // Test 5: Receptionist Shift Assignment via DutyRoster
-  console.log('\n🧪 TEST 5: Receptionist Duty Shift Assignment in MongoDB');
+  console.log('\nTEST 5: Receptionist Duty Shift Assignment in MongoDB');
   const shiftDate = new Date().toISOString().split('T')[0];
   const newRoster = await DutyRoster.create({
     staff: rec._id,
@@ -137,7 +137,7 @@ async function runTests() {
   assert(!deletedRoster, 'Revoked duty shift assignment cleaned up successfully');
 
   console.log('\n====================================================');
-  console.log(`🏁 TEST RESULTS: ${passed} PASSED | ${failed} FAILED`);
+  console.log(`TEST RESULTS: ${passed} PASSED | ${failed} FAILED`);
   console.log('====================================================\n');
 
   await mongoose.disconnect();

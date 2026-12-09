@@ -4,7 +4,10 @@ import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import LabInvoice from '@/models/LabInvoice';
 import LabOrder from '@/models/LabOrder';
 import DiagnosticTest from '@/models/DiagnosticTest';
+import Patient from '@/models/Patient';
 import Counter from '@/models/Counter';
+import { dispatchNotification } from '@/lib/notificationService';
+import { dispatchCompletedLabReportEmail } from '@/lib/labReportDispatcher';
 import escapeRegex from '@/lib/escapeRegex';
 
 export const dynamic = 'force-dynamic';
@@ -51,6 +54,8 @@ export async function GET(req) {
         { patientName: searchRegex },
         { patientId: searchRegex },
         { orderId: searchRegex },
+        { orderIds: searchRegex },
+        { consultationId: searchRegex },
         { paymentMethod: searchRegex },
         { 'tests.testName': searchRegex },
       ];
@@ -125,7 +130,10 @@ export async function POST(req) {
       patient,
       patientId = 'WALK-IN',
       patientName,
+      patientDetails = null,
       orderId = '',
+      orderIds = [],
+      consultationId = '',
       tests,
       discount = 0,
       paymentStatus = 'Paid',
@@ -142,9 +150,10 @@ export async function POST(req) {
     }
 
     // Process and validate tests against authoritative DiagnosticTest catalog
-    const catalogTests = await DiagnosticTest.find({}).select('testCode testName category price').lean();
+    const catalogTests = await DiagnosticTest.find({}).select('testCode testName category price specimenType').lean();
     let calculatedSubtotal = 0;
     const processedTests = [];
+    const processedSpecimens = [];
 
     for (const item of tests) {
       const testName = (item.testName || item.name || '').trim();
@@ -164,6 +173,7 @@ export async function POST(req) {
         category: (matched?.category || item.category || 'General Diagnostic').trim(),
         price,
       });
+      processedSpecimens.push(matched?.specimenType || item.specimenType || 'Blood');
     }
 
     if (processedTests.length === 0) {
@@ -178,14 +188,17 @@ export async function POST(req) {
     const numericAdvance = Math.max(0, parseFloat(body.advancePaid || 0));
     const cappedAdvance = Math.min(finalTotal, numericAdvance);
     const isWaived = paymentStatus === 'Waived';
-    const balanceRemaining = isWaived ? 0 : Math.max(0, Math.round((finalTotal - cappedAdvance) * 100) / 100);
+    const isMarkedPaid = paymentStatus === 'Paid';
+    const effectivePaid = isWaived ? 0 : (isMarkedPaid ? finalTotal : cappedAdvance);
+    const balanceRemaining =
+      isWaived || isMarkedPaid ? 0 : Math.max(0, Math.round((finalTotal - effectivePaid) * 100) / 100);
 
     let derivedStatus = paymentStatus;
     if (isWaived) {
       derivedStatus = 'Waived';
-    } else if (balanceRemaining <= 0) {
+    } else if (isMarkedPaid || balanceRemaining <= 0) {
       derivedStatus = 'Paid';
-    } else if (cappedAdvance > 0) {
+    } else if (effectivePaid > 0) {
       derivedStatus = 'Partially Paid';
     } else {
       derivedStatus = 'Unpaid';
@@ -195,35 +208,206 @@ export async function POST(req) {
       ? String(body.invoiceId).trim().toUpperCase()
       : await getNextLabInvoiceId();
 
+    const linkedOrderIds = [
+      ...new Set(
+        [...(Array.isArray(orderIds) ? orderIds : []), orderId]
+          .map((id) => String(id || '').trim().toUpperCase())
+          .filter(Boolean)
+      ),
+    ];
+
+    // Prevent generating duplicate invoices for the same LabOrder(s)
+    if (linkedOrderIds.length > 0 && typeof LabInvoice.findOne === 'function') {
+      const findExisting = LabInvoice.findOne({
+        $or: [
+          { orderId: { $in: linkedOrderIds } },
+          { orderIds: { $in: linkedOrderIds } },
+        ],
+      });
+      const existingOrderInvoice = findExisting?.lean ? await findExisting.lean() : await findExisting;
+      if (existingOrderInvoice) {
+        const overlapping = linkedOrderIds.filter(
+          (id) =>
+            existingOrderInvoice.orderId === id ||
+            (existingOrderInvoice.orderIds || []).includes(id)
+        );
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Invoice ${existingOrderInvoice.invoiceId} already exists for order(s) ${overlapping.join(', ')} (Status: ${existingOrderInvoice.paymentStatus}). Please settle or void the existing invoice instead of creating a duplicate.`,
+            existingInvoiceId: existingOrderInvoice.invoiceId,
+          },
+          { status: 409, headers: NO_CACHE_HEADERS }
+        );
+      }
+    }
+
+    const sanitizedPatientDetails =
+      patientDetails && typeof patientDetails === 'object'
+        ? {
+            phone: String(patientDetails.phone || '').trim(),
+            email: String(patientDetails.email || '').trim().toLowerCase(),
+            ...(patientDetails.age !== undefined &&
+            patientDetails.age !== '' &&
+            Number.isFinite(Number(patientDetails.age))
+              ? { age: Math.min(130, Math.max(0, Number(patientDetails.age))) }
+              : {}),
+            gender: ['Male', 'Female', 'Other'].includes(patientDetails.gender)
+              ? patientDetails.gender
+              : '',
+            cnic: String(patientDetails.cnic || '').trim(),
+          }
+        : null;
+
+    const normalizedPatientId = (patientId || 'WALK-IN').toUpperCase().trim();
+    const validPatientObjectId = patient && String(patient).match(/^[0-9a-fA-F]{24}$/) ? patient : undefined;
+    const todayDate = new Date().toISOString().split('T')[0];
+
+    const resolvedBillingStatus =
+      derivedStatus === 'Waived'
+        ? 'Waived'
+        : derivedStatus === 'Paid'
+          ? 'Paid'
+          : effectivePaid > 0
+            ? 'Advance Paid'
+            : 'Unbilled';
+
+    // Auto-create LabOrder records for Walk-In or direct lab counter bills (no linked doctor order)
+    const autoCreatedOrderIds = [];
+    if (
+      linkedOrderIds.length === 0 &&
+      typeof LabOrder.generateNextOrderId === 'function' &&
+      typeof LabOrder.create === 'function'
+    ) {
+      for (let i = 0; i < processedTests.length; i += 1) {
+        const testEntry = processedTests[i];
+        const newOrderId = await LabOrder.generateNextOrderId();
+        await LabOrder.create({
+          orderId: newOrderId,
+          ...(validPatientObjectId ? { patient: validPatientObjectId } : {}),
+          patientId: normalizedPatientId,
+          patientName: patientName.trim(),
+          ...(sanitizedPatientDetails ? { patientContact: sanitizedPatientDetails } : {}),
+          doctorName: normalizedPatientId === 'WALK-IN' ? 'Walk-In / Self-Referred' : 'Direct Lab Counter',
+          consultationId: invoiceId,
+          testName: testEntry.testName,
+          specimenType: processedSpecimens[i] || 'Blood',
+          priority: 'Routine',
+          status: 'Pending',
+          billingStatus: resolvedBillingStatus,
+          invoiceId,
+          date: todayDate,
+        });
+        autoCreatedOrderIds.push(newOrderId);
+      }
+    }
+
+    const finalOrderIds = linkedOrderIds.length > 0 ? linkedOrderIds : autoCreatedOrderIds;
+    const finalConsultationId =
+      String(consultationId || '').trim().toUpperCase() ||
+      (autoCreatedOrderIds.length > 0 ? invoiceId : '');
+
     const newInvoice = await LabInvoice.create({
       invoiceId,
-      patient: patient && patient.match(/^[0-9a-fA-F]{24}$/) ? patient : undefined,
-      patientId: (patientId || 'WALK-IN').toUpperCase().trim(),
+      patient: validPatientObjectId,
+      patientId: normalizedPatientId,
       patientName: patientName.trim(),
-      orderId: (orderId || '').toUpperCase().trim(),
+      ...(sanitizedPatientDetails ? { patientDetails: sanitizedPatientDetails } : {}),
+      orderId: finalOrderIds[0] || '',
+      orderIds: finalOrderIds,
+      consultationId: finalConsultationId,
       tests: processedTests,
       subtotal: Math.round(calculatedSubtotal * 100) / 100,
       discount: numericDiscount,
       totalAmount: finalTotal,
-      advancePaid: cappedAdvance,
-      paidAmount: cappedAdvance > 0 ? cappedAdvance : (derivedStatus === 'Paid' ? finalTotal : 0),
+      advancePaid: effectivePaid,
+      paidAmount: effectivePaid,
       balanceDue: balanceRemaining,
       paymentStatus: derivedStatus,
       paymentMethod,
       billedBy: user?.name || body.billedBy || billedBy || 'Laboratory Technologist',
       notes: notes.trim(),
-      date: new Date().toISOString().split('T')[0],
+      date: todayDate,
     });
 
-    // Synchronize associated LabOrder billing state
-    if (orderId && String(orderId).trim()) {
-      await LabOrder.findOneAndUpdate(
-        { orderId: orderId.toUpperCase().trim() },
-        {
-          billingStatus: derivedStatus === 'Paid' ? 'Paid' : (cappedAdvance > 0 ? 'Advance Paid' : 'Unbilled'),
-          invoiceId,
-        }
+    // Synchronize associated LabOrder billing state across pre-existing linked orders
+    if (linkedOrderIds.length > 0) {
+      await Promise.resolve(
+        LabOrder.updateMany(
+          { orderId: { $in: linkedOrderIds } },
+          {
+            $set: {
+              billingStatus: resolvedBillingStatus,
+              invoiceId,
+            },
+          }
+        )
       ).catch((err) => console.warn('[LabOrder Billing Sync Warn]:', err.message));
+
+      if (derivedStatus === 'Paid' || derivedStatus === 'Waived') {
+        (async () => {
+          try {
+            const completedOrders = await LabOrder.find({
+              orderId: { $in: linkedOrderIds },
+              status: 'Completed',
+            }).lean();
+
+            if (Array.isArray(completedOrders) && completedOrders.length > 0) {
+              await dispatchCompletedLabReportEmail({
+                completedOrders,
+                invoiceId,
+                fallbackContact: sanitizedPatientDetails,
+              });
+            }
+          } catch (notifErr) {
+            console.warn('[LabInvoice Create Notification Warning]:', notifErr.message);
+          }
+        })();
+      }
+    } else if (autoCreatedOrderIds.length > 0) {
+      // Dispatch booking & receipt confirmation email/WhatsApp for Walk-In / direct lab orders
+      (async () => {
+        try {
+          const registeredPatient =
+            normalizedPatientId !== 'WALK-IN' && typeof Patient.findOne === 'function'
+              ? await Patient.findOne({ patientId: normalizedPatientId }).select('email phone').lean()
+              : null;
+          const recipientEmail =
+            sanitizedPatientDetails?.email || registeredPatient?.email || '';
+          const recipientPhone =
+            sanitizedPatientDetails?.phone || registeredPatient?.phone || '';
+
+          if (recipientEmail || recipientPhone) {
+            await dispatchNotification({
+              recipientId: normalizedPatientId,
+              recipientRole: 'patient',
+              recipientName: patientName.trim(),
+              recipientEmail,
+              recipientPhone,
+              type: 'LAB_ORDER_CONFIRMED',
+              data: {
+                invoiceId,
+                orderIds: autoCreatedOrderIds,
+                patientName: patientName.trim(),
+                tests: processedTests,
+                totalAmount: finalTotal,
+                paidAmount: effectivePaid,
+                balanceDue: balanceRemaining,
+                paymentStatus: derivedStatus,
+                paymentMethod,
+              },
+              channels: ['email', 'whatsapp', 'in_app'],
+              metadata: {
+                invoiceId,
+                orderIds: autoCreatedOrderIds,
+                patientId: normalizedPatientId,
+              },
+            });
+          }
+        } catch (notifErr) {
+          console.warn('[Walk-In LabOrder Notification Warn]:', notifErr.message);
+        }
+      })();
     }
 
     return NextResponse.json(
@@ -231,6 +415,7 @@ export async function POST(req) {
         success: true,
         message: `Laboratory invoice ${invoiceId} generated successfully`,
         invoice: newInvoice,
+        ...(autoCreatedOrderIds.length > 0 ? { createdOrderIds: autoCreatedOrderIds } : {}),
       },
       { status: 201, headers: NO_CACHE_HEADERS }
     );

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parsePaginationParams, buildPaginationMeta } from '@/lib/pagination';
 
-describe('Standardized Pagination Utility (RM-API-011)', () => {
+describe('Standardized Pagination Utility', () => {
   describe('parsePaginationParams', () => {
     it('parses valid page and limit parameters correctly', () => {
       const params = new URLSearchParams('page=2&limit=25');

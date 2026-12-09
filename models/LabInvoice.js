@@ -52,7 +52,25 @@ const LabInvoiceSchema = new mongoose.Schema(
       required: [true, 'Patient name is required'],
       trim: true,
     },
+    patientDetails: {
+      phone: { type: String, trim: true, default: '' },
+      email: { type: String, trim: true, lowercase: true, default: '' },
+      age: { type: Number, min: 0, max: 130 },
+      gender: { type: String, enum: ['', 'Male', 'Female', 'Other'], default: '' },
+      cnic: { type: String, trim: true, default: '' },
+    },
     orderId: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
+    orderIds: {
+      type: [String],
+      default: [],
+      index: true,
+    },
+    consultationId: {
       type: String,
       trim: true,
       default: '',

@@ -16,9 +16,8 @@ const NO_CACHE_HEADERS = {
 
 export async function GET(req) {
   try {
-    const auth = await authenticateRoute(req, ['admin', 'doctor', 'lab-technician', 'patient']);
+    const auth = await authenticateRoute(req, ['admin', 'doctor', 'lab-technician']);
     if (auth instanceof NextResponse) return auth;
-    const { user } = auth;
 
     await connectDB();
     const { searchParams } = new URL(req.url);
@@ -30,13 +29,8 @@ export async function GET(req) {
 
     const query = {};
 
-    // Scoping for patient role
-    if (user.role === 'patient') {
-      query.patientId = user.patientId || 'NONE';
-    }
-
     if (status && status.toLowerCase() !== 'all') {
-      // Capitalize first letter to match Enum: 'Pending', 'In Progress', 'Completed', 'Cancelled'
+      // Normalize common lowercase status filters; pass through other valid enum statuses (e.g. 'Specimen Rejected', 'Recollection Requested') verbatim
       if (status.toLowerCase() === 'pending') query.status = 'Pending';
       else if (status.toLowerCase() === 'in progress' || status.toLowerCase() === 'inprogress') query.status = 'In Progress';
       else if (status.toLowerCase() === 'completed') query.status = 'Completed';
@@ -122,7 +116,7 @@ export async function POST(req) {
       testName,
       priority = 'Routine',
       consultationId,
-      doctorName = 'Dr. Sarah Johnson',
+      doctorName = 'Attending Physician',
       specimenType = 'Blood',
     } = body;
 

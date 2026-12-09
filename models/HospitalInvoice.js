@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import Counter from './Counter.js';
 
 /**
- * Master Hospital Consolidated Invoice Model (RM-BILL-001)
+ * Master Hospital Consolidated Invoice Model
  * Records centralized or departmental billing transactions across OPD, Inpatient Stays,
  * Pharmacy formulary sales, and Diagnostic pathology tests with itemized department attribution.
  */

@@ -14,7 +14,7 @@ import {
   X,
   Eye,
   Loader2,
-  Sparkles,
+  Zap,
   RotateCcw,
   Calendar,
   AlertCircle,
@@ -291,7 +291,7 @@ export default function PatientRegistration() {
               className="cursor-pointer flex items-center gap-1.5 px-3 py-2 bg-surface-container border border-outline-variant/30 text-primary font-bold rounded-xl text-xs hover:bg-surface-container-high transition-colors"
               title="Autofill sample Pakistani patient for quick testing"
             >
-              <Sparkles size={14} /> Quick Demo Data
+              <Zap size={14} /> Quick Demo Data
             </button>
             {existingPatientId && (
               <button
@@ -422,7 +422,7 @@ export default function PatientRegistration() {
                               onClick={() => handleAutofillPatient(match)}
                               className="cursor-pointer px-3 py-1.5 bg-primary text-on-primary rounded-lg font-bold hover:opacity-90 transition-opacity flex items-center gap-1 text-xs"
                             >
-                              <Sparkles size={12} /> Auto-Fill Form
+                              <Zap size={12} /> Auto-Fill Form
                             </button>
                             <Link
                               href={`/dashboard/receptionist/appointments?patientId=${match.patientId}&patientName=${encodeURIComponent(match.name)}`}

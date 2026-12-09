@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 
 export const metadata = {
   title: "RoleMed | Hospital Management System",
-  description: "A comprehensive hospital management system designed to streamline operations, enhance patient care, and optimize resource management for healthcare facilities of all sizes.",
+  description: "Role-based hospital management system for OPD scheduling, clinical consultations, laboratory operations, pharmacy inventory, and PKR billing.",
 };
 
 export default function RootLayout({ children }) {

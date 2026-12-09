@@ -3,8 +3,7 @@ import connectDB from '@/db/connectDB';
 import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import LabInvoice from '@/models/LabInvoice';
 import LabOrder from '@/models/LabOrder';
-import Patient from '@/models/Patient';
-import { dispatchNotification } from '@/lib/notificationService';
+import { dispatchCompletedLabReportEmail } from '@/lib/labReportDispatcher';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -36,6 +35,11 @@ export async function GET(req, { params }) {
         { status: 404, headers: NO_CACHE_HEADERS }
       );
     }
+
+    await LabOrder.updateMany(
+      { invoiceId: invoice.invoiceId },
+      { $set: { billingStatus: 'Unbilled', invoiceId: '' } }
+    ).catch(() => {});
 
     return NextResponse.json(
       {
@@ -109,41 +113,48 @@ export async function PATCH(req, { params }) {
 
     await existingInvoice.save();
 
-    // Synchronize linked LabOrder billing status
-    if (existingInvoice.orderId) {
-      await LabOrder.findOneAndUpdate(
-        { orderId: existingInvoice.orderId },
+    const linkedOrderIds = [
+      ...new Set(
+        [...(existingInvoice.orderIds || []), existingInvoice.orderId]
+          .map((x) => String(x || '').trim().toUpperCase())
+          .filter(Boolean)
+      ),
+    ];
+
+    // Synchronize linked LabOrder billing status across all linked orders
+    if (linkedOrderIds.length > 0) {
+      await LabOrder.updateMany(
+        { orderId: { $in: linkedOrderIds } },
         {
-          billingStatus: existingInvoice.paymentStatus === 'Paid' ? 'Paid' : (existingInvoice.paidAmount > 0 ? 'Advance Paid' : 'Unbilled'),
-          invoiceId: existingInvoice.invoiceId,
+          $set: {
+            billingStatus:
+              existingInvoice.paymentStatus === 'Waived'
+                ? 'Waived'
+                : existingInvoice.paymentStatus === 'Paid'
+                  ? 'Paid'
+                  : existingInvoice.paidAmount > 0
+                    ? 'Advance Paid'
+                    : 'Unbilled',
+            invoiceId: existingInvoice.invoiceId,
+          },
         }
       ).catch(() => {});
     }
 
-    // If invoice is settled as Paid, check if associated LabOrder is Completed and release report
-    if (existingInvoice.paymentStatus === 'Paid' && existingInvoice.orderId) {
+    // If invoice is settled as Paid or Waived, check if associated LabOrders are Completed and release reports
+    if ((existingInvoice.paymentStatus === 'Paid' || existingInvoice.paymentStatus === 'Waived') && linkedOrderIds.length > 0) {
       (async () => {
         try {
-          const labOrder = await LabOrder.findOne({ orderId: existingInvoice.orderId }).lean();
-          if (labOrder && labOrder.status === 'Completed') {
-            const patient = await Patient.findOne({ patientId: labOrder.patientId }).select('email phone').lean();
-            await dispatchNotification({
-              recipientId: labOrder.patientId,
-              recipientRole: 'patient',
-              recipientName: labOrder.patientName,
-              recipientEmail: patient?.email || '',
-              recipientPhone: patient?.phone || '',
-              type: 'LAB_REPORT_READY',
-              data: {
-                orderId: labOrder.orderId,
-                patientId: labOrder.patientId,
-                patientName: labOrder.patientName,
-                testName: labOrder.testName,
-                specimenType: labOrder.specimenType,
-                processedBy: labOrder.processedBy,
-              },
-              channels: ['email', 'whatsapp', 'in_app'],
-              metadata: { orderId: labOrder.orderId, invoiceId: existingInvoice.invoiceId, isPaid: true },
+          const completedOrders = await LabOrder.find({
+            orderId: { $in: linkedOrderIds },
+            status: 'Completed',
+          }).lean();
+
+          if (Array.isArray(completedOrders) && completedOrders.length > 0) {
+            await dispatchCompletedLabReportEmail({
+              completedOrders,
+              invoiceId: existingInvoice.invoiceId,
+              fallbackContact: existingInvoice.patientDetails || null,
             });
           }
         } catch (notifErr) {
@@ -190,6 +201,11 @@ export async function DELETE(req, { params }) {
         { status: 404, headers: NO_CACHE_HEADERS }
       );
     }
+
+    await LabOrder.updateMany(
+      { invoiceId: invoice.invoiceId },
+      { $set: { billingStatus: 'Unbilled', invoiceId: '' } }
+    ).catch(() => {});
 
     return NextResponse.json(
       {

@@ -53,7 +53,7 @@ export default function LabTechnicianProfile() {
         const data = await res.json();
 
         if (!ignore && data.success && data.user) {
-          setName(data.user.name || "Elena Rostova");
+          setName(data.user.name || "Lab Technologist");
           setEmail(data.user.email || "lab@rolemed.org");
           setPhone(data.user.phone || "03005678901");
           setLabWing(data.user.labWing || "Clinical Pathology & Diagnostics Wing");
@@ -218,7 +218,7 @@ export default function LabTechnicianProfile() {
               </div>
 
               <div>
-                <h2 className="text-base font-bold font-headline">{name || "Elena Rostova"}</h2>
+                <h2 className="text-base font-bold font-headline">{name || "Lab Technologist"}</h2>
                 <p className="text-xs text-primary font-semibold mt-0.5">{labWing || "Pathology & Diagnostics"}</p>
                 <p className="text-[11px] text-outline font-mono mt-0.5">{email}</p>
               </div>

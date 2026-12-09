@@ -46,7 +46,7 @@ const DiagnosticTestMetricSchema = new mongoose.Schema(
 );
 
 /**
- * Master Diagnostic Laboratory Test Catalog Model (RM-LAB-001)
+ * Master Diagnostic Laboratory Test Catalog Model
  * Manages hospital diagnostic test profiles, fees in PKR, sample specifications,
  * turnaround targets, and clinical metric fields for reports.
  */

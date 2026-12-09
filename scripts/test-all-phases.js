@@ -24,16 +24,16 @@ for (const suite of suites) {
   });
 
   if (result.status === 0) {
-    console.log(`✔ ${suite.name} PASSED`);
+    console.log(`[PASS] ${suite.name} PASSED`);
     totalSuitesPassed++;
   } else {
-    console.error(`✖ ${suite.name} FAILED with exit code ${result.status}`);
+    console.error(`[FAIL] ${suite.name} FAILED with exit code ${result.status}`);
     process.exit(1);
   }
 }
 
 console.log('\n================================================================');
-console.log(`🏆 ALL ${totalSuitesPassed} / ${suites.length} REMEDIATION PHASES PASSED 100% VERIFICATION!`);
+console.log(`ALL ${totalSuitesPassed} / ${suites.length} REMEDIATION PHASES PASSED 100% VERIFICATION!`);
 console.log('================================================================\n');
 process.exit(0);
 

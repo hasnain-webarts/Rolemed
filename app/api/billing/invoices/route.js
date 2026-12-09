@@ -10,6 +10,7 @@ import Appointment from '@/models/Appointment';
 import Admission from '@/models/Admission';
 import AuditLog from '@/models/AuditLog';
 import { resolveLabOrderFee } from '@/lib/labCatalogUtils';
+import { dispatchCompletedLabReportEmail } from '@/lib/labReportDispatcher';
 import { escapeRegex } from '@/lib/escapeRegex';
 import mongoose from 'mongoose';
 
@@ -270,8 +271,29 @@ export async function POST(req) {
       if (labRefIds.length > 0) {
         await LabOrder.updateMany(
           { orderId: { $in: labRefIds } },
-          { status: 'In Progress' }
+          { $set: { billingStatus: 'Paid', invoiceId } }
         );
+        await LabOrder.updateMany(
+          { orderId: { $in: labRefIds }, status: 'Pending' },
+          { $set: { status: 'In Progress' } }
+        );
+
+        (async () => {
+          try {
+            const findQuery = LabOrder.find?.({
+              orderId: { $in: labRefIds },
+              status: 'Completed',
+            });
+            const completedOrders = findQuery?.lean
+              ? await findQuery.lean()
+              : (await findQuery) || [];
+            if (Array.isArray(completedOrders) && completedOrders.length > 0) {
+              await dispatchCompletedLabReportEmail({ completedOrders, invoiceId });
+            }
+          } catch (notifErr) {
+            console.warn('[HospitalInvoice Lab Report Notification Warn]:', notifErr.message);
+          }
+        })();
       }
     }
 

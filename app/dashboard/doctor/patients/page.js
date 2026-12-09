@@ -38,7 +38,7 @@ export default function Patients() {
   const bloodGroups = ['All', 'O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'];
 
   // Identify current doctor name
-  const doctorName = session?.user?.name || 'Dr. Sarah Johnson';
+  const doctorName = session?.user?.name || 'Attending Physician';
 
   useEffect(() => {
     let ignore = false;

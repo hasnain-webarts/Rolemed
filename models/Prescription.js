@@ -100,7 +100,7 @@ const PrescriptionSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      default: 'Dr. Sarah Johnson',
+      default: 'Attending Physician',
     },
     consultationId: {
       type: String,

@@ -26,7 +26,7 @@ async function runPhase3Tests() {
   console.log('Observability, Aggregations, Error Boundaries & Reliability');
   console.log('======================================================\n');
 
-  // Test 1: Service Healthcheck Endpoint (RM-OPS-005)
+  // Test 1: Service Healthcheck Endpoint
   console.log('--- Test 1: Operational Healthcheck Probe (/api/health) ---');
   try {
     const res = await fetch(`${BASE_URL}/api/health`);
@@ -40,7 +40,7 @@ async function runPhase3Tests() {
     assert(false, 'Healthcheck endpoint responds', err.message);
   }
 
-  // Test 2: Connection Pooling & Graceful Shutdown in db/connectDB.js (RM-OPS-002, RM-OPS-007)
+  // Test 2: Connection Pooling & Graceful Shutdown in db/connectDB.js
   console.log('\n--- Test 2: Connection Pooling & Process Signal Handlers ---');
   try {
     const connectDbPath = path.resolve(process.cwd(), 'db/connectDB.js');
@@ -53,7 +53,7 @@ async function runPhase3Tests() {
     assert(false, 'Connection pool verification', err.message);
   }
 
-  // Test 3: React Error Boundaries (RM-FE-001)
+  // Test 3: React Error Boundaries
   console.log('\n--- Test 3: React Error Boundaries (app/error.js & app/dashboard/error.js) ---');
   try {
     const rootErrorPath = path.resolve(process.cwd(), 'app/error.js');
@@ -71,7 +71,7 @@ async function runPhase3Tests() {
     assert(false, 'Error boundaries verification', err.message);
   }
 
-  // Test 4: Native Aggregations in Admin Overview (RM-PERF-001, RM-OPS-001)
+  // Test 4: Native Aggregations in Admin Overview
   console.log('\n--- Test 4: Aggregation Pipeline in Admin Overview (/api/admin/overview) ---');
   try {
     const adminHeaders = {

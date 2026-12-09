@@ -20,7 +20,7 @@ const adminHeaders = {
 };
 
 console.log('====================================================');
-console.log('🧪 Starting Phase 2 Workflow Correctness Tests');
+console.log('Starting Phase 2 Workflow Correctness Tests');
 console.log('====================================================\n');
 
 async function runTests() {
@@ -31,19 +31,17 @@ async function runTests() {
     total++;
     if (ok) {
       passed++;
-      console.log(`  ✅ [PASS] ${desc}`);
+      console.log(`  [PASS] ${desc}`);
     } else {
-      console.error(`  ❌ [FAIL] ${desc}`);
+      console.error(`  [FAIL] ${desc}`);
     }
   }
 
   await connectDB();
 
   try {
-    // ----------------------------------------------------
-    // Test Group 1: Doctor Leave Conflict Detection (RM-WF-001)
-    // ----------------------------------------------------
-    console.log('--- Test Group 1: Doctor Leave Conflict Detection (RM-WF-001) ---');
+    // Test Group 1: Doctor Leave Conflict Detection
+    console.log('--- Test Group 1: Doctor Leave Conflict Detection ---');
 
     const doctorUser = await User.findOne({ role: 'doctor' });
     assert(doctorUser !== null, 'Found doctor user in database');
@@ -58,7 +56,7 @@ async function runTests() {
     await Appointment.create({
       appointmentId: testAptId,
       patientId: 'PAT-001',
-      patientName: 'John Doe',
+      patientName: 'Ahmed Raza',
       doctor: doctorUser._id,
       doctorName: doctorUser.name,
       date: conflictDate,
@@ -128,16 +126,14 @@ async function runTests() {
       { $pull: { leaves: { id: testLeaveId } } }
     );
 
-    // ----------------------------------------------------
-    // Test Group 2: Appointment No-Show Status (RM-WF-002)
-    // ----------------------------------------------------
-    console.log('\n--- Test Group 2: Appointment No-Show Transition (RM-WF-002) ---');
+    // Test Group 2: Appointment No-Show Status
+    console.log('\n--- Test Group 2: Appointment No-Show Transition ---');
 
     const noShowAptId = `APT-NOSHOW-${Date.now()}`;
     await Appointment.create({
       appointmentId: noShowAptId,
       patientId: 'PAT-001',
-      patientName: 'John Doe',
+      patientName: 'Ahmed Raza',
       doctorName: doctorUser.name,
       date: '2026-12-10',
       reason: 'General Checkup',
@@ -164,17 +160,15 @@ async function runTests() {
 
     await Appointment.deleteOne({ appointmentId: noShowAptId });
 
-    // ----------------------------------------------------
-    // Test Group 3: Lab Specimen Rejection Workflow (RM-WF-004)
-    // ----------------------------------------------------
-    console.log('\n--- Test Group 3: Lab Specimen Rejection & Recollection (RM-WF-004) ---');
+    // Test Group 3: Lab Specimen Rejection Workflow
+    console.log('\n--- Test Group 3: Lab Specimen Rejection & Recollection ---');
 
     const testLabOrderId = `REQ-REJ-${Date.now()}`;
     await LabOrder.create({
       orderId: testLabOrderId,
       patient: doctorUser._id, // placeholder valid ObjectId
       patientId: 'PAT-001',
-      patientName: 'John Doe',
+      patientName: 'Ahmed Raza',
       testName: 'Complete Blood Count (CBC)',
       status: 'In Progress',
     });
@@ -230,10 +224,8 @@ async function runTests() {
 
     await LabOrder.deleteOne({ orderId: testLabOrderId });
 
-    // ----------------------------------------------------
-    // Test Group 4: Inpatient Bed Transfer & Collision Protection (RM-WF-005)
-    // ----------------------------------------------------
-    console.log('\n--- Test Group 4: Inpatient Bed Transfer & Collision Check (RM-WF-005) ---');
+    // Test Group 4: Inpatient Bed Transfer & Collision Protection
+    console.log('\n--- Test Group 4: Inpatient Bed Transfer & Collision Check ---');
 
     const adm1Id = `ADM-XFER1-${Date.now()}`;
     const adm2Id = `ADM-XFER2-${Date.now()}`;
@@ -247,7 +239,7 @@ async function runTests() {
       patientName: 'Transfer Patient One',
       ward: 'General Ward A',
       bedNumber: 'A-109',
-      doctorName: 'Dr. Sarah Jenkins',
+      doctorName: 'Dr. Ayesha Siddiqui',
       admittingDiagnosis: 'Chest Observation',
       status: 'Admitted',
     });
@@ -258,7 +250,7 @@ async function runTests() {
       patientName: 'Transfer Patient Two',
       ward: 'General Ward A',
       bedNumber: 'A-110',
-      doctorName: 'Dr. Sarah Jenkins',
+      doctorName: 'Dr. Ayesha Siddiqui',
       admittingDiagnosis: 'Post-op recovery',
       status: 'Admitted',
     });
@@ -324,7 +316,7 @@ async function runTests() {
   } finally {
     await mongoose.disconnect();
     console.log('\n====================================================');
-    console.log(`🏁 Phase 2 Test Execution Complete: ${passed}/${total} Passed (${Math.round((passed / total) * 100)}%)`);
+    console.log(`Phase 2 Test Execution Complete: ${passed}/${total} Passed (${Math.round((passed / total) * 100)}%)`);
     console.log('====================================================');
     process.exit(passed === total ? 0 : 1);
   }

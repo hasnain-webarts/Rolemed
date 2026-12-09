@@ -10,7 +10,7 @@ function DoctorSidebar({ isOpen, onClose }) {
     const pathname = usePathname();
     const { data: session } = useSession();
 
-    const userName = session?.user?.name || "Dr. Sarah Johnson";
+    const userName = session?.user?.name || "Attending Physician";
     const userRole = session?.user?.role || "doctor";
 
     const mainLinks = [

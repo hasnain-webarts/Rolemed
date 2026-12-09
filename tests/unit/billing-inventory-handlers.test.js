@@ -46,13 +46,20 @@ vi.mock('@/models/LabOrder', () => ({
     findOneAndUpdate: vi.fn(),
     updateMany: vi.fn(),
     find: vi.fn(),
+    generateNextOrderId: vi.fn(async () => 'REQ-900'),
+    create: vi.fn(async (doc) => ({ ...doc, _id: 'lab-order-1' })),
   },
+}));
+
+vi.mock('@/lib/notificationService', () => ({
+  dispatchNotification: vi.fn(async () => ({ notificationId: 'NOTIF-901' })),
 }));
 
 vi.mock('@/models/LabInvoice', () => ({
   default: {
     create: vi.fn(async (doc) => ({ ...doc, _id: 'lab-inv-1' })),
     find: vi.fn(),
+    findOne: vi.fn(),
     aggregate: vi.fn(),
   },
 }));
@@ -137,6 +144,7 @@ import HospitalInvoice from '@/models/HospitalInvoice';
 import Patient from '@/models/Patient';
 import Appointment from '@/models/Appointment';
 import Admission from '@/models/Admission';
+import { dispatchNotification } from '@/lib/notificationService';
 
 import { deductMedicineStock } from '@/lib/inventoryUtils';
 import { PATCH as patchPrescription } from '@/app/api/prescriptions/[id]/route';
@@ -282,6 +290,160 @@ describe('Route Handler Verification for Billing, Dispense & Inventory Fixes', (
       expect(data.invoice.paymentStatus).toBe('Waived');
       expect(data.invoice.balanceDue).toBe(0);
     });
+
+    it('rejects duplicate invoice creation with HTTP 409 when an order already has an invoice', async () => {
+      DiagnosticTest.find.mockReturnValueOnce(
+        leanWrap([
+          { testCode: 'T-CBC', testName: 'Complete Blood Count (CBC) with ESR', category: 'Hematology', price: 950 },
+          { testCode: 'T-UA', testName: 'Urine Routine Examination (Urine R/E)', category: 'Pathology', price: 450 },
+        ])
+      );
+      LabInvoice.findOne.mockReturnValueOnce(
+        leanWrap({
+          invoiceId: 'LAB-INV-713',
+          orderId: 'REQ-314',
+          orderIds: ['REQ-314', 'REQ-315'],
+          paymentStatus: 'Paid',
+        })
+      );
+
+      const req = new Request('http://localhost:3000/api/lab/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientName: 'Muhammad Ahmed',
+          orderId: 'REQ-314',
+          orderIds: ['REQ-314', 'REQ-315'],
+          tests: [
+            { testCode: 'T-CBC', testName: 'Complete Blood Count (CBC) with ESR', price: 950 },
+            { testCode: 'T-UA', testName: 'Urine Routine Examination (Urine R/E)', price: 450 },
+          ],
+          paymentStatus: 'Unpaid',
+        }),
+      });
+
+      const res = await postLabInvoice(req);
+      expect(res.status).toBe(409);
+      const data = await res.json();
+      expect(data.success).toBe(false);
+      expect(data.existingInvoiceId).toBe('LAB-INV-713');
+      expect(LabInvoice.create).not.toHaveBeenCalled();
+    });
+
+    it('records Paid status with full paidAmount and 0 balanceDue even if advancePaid is 0', async () => {
+      DiagnosticTest.find.mockReturnValueOnce(
+        leanWrap([{ testCode: 'T-CBC', testName: 'Complete Blood Count (CBC)', category: 'Hematology', price: 950 }])
+      );
+      LabInvoice.findOne.mockReturnValueOnce(leanWrap(null));
+      LabOrder.updateMany.mockResolvedValueOnce({});
+
+      const req = new Request('http://localhost:3000/api/lab/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientId: 'PAT-017',
+          patientName: 'Muhammad Ahmed',
+          orderId: 'REQ-314',
+          tests: [{ testCode: 'T-CBC', testName: 'Complete Blood Count (CBC)', price: 950 }],
+          paymentStatus: 'Paid',
+          advancePaid: 0,
+        }),
+      });
+
+      const res = await postLabInvoice(req);
+      expect(res.status).toBe(201);
+      const data = await res.json();
+      expect(data.invoice.paymentStatus).toBe('Paid');
+      expect(data.invoice.paidAmount).toBe(950);
+      expect(data.invoice.balanceDue).toBe(0);
+    });
+
+    it('auto-creates Pending LabOrders and dispatches LAB_ORDER_CONFIRMED email/SMS for Walk-In bills', async () => {
+      DiagnosticTest.find.mockReturnValueOnce(
+        leanWrap([
+          { testCode: 'T-FBS', testName: 'Fasting Blood Sugar (FBS)', category: 'Biochemistry', price: 350, specimenType: 'Fluoride Plasma' },
+          { testCode: 'T-UA', testName: 'Urine Routine Examination (Urine R/E)', category: 'Pathology', price: 450, specimenType: 'Midstream Urine' },
+        ])
+      );
+      LabOrder.generateNextOrderId
+        .mockResolvedValueOnce('REQ-901')
+        .mockResolvedValueOnce('REQ-902');
+
+      const req = new Request('http://localhost:3000/api/lab/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientId: 'WALK-IN',
+          patientName: 'Tariq Mehmood',
+          patientDetails: {
+            phone: '0300-1234567',
+            email: 'Tariq@Example.com',
+            age: 34,
+            gender: 'Male',
+          },
+          tests: [
+            { testCode: 'T-FBS', testName: 'Fasting Blood Sugar (FBS)', price: 350 },
+            { testCode: 'T-UA', testName: 'Urine Routine Examination (Urine R/E)', price: 450 },
+          ],
+          paymentStatus: 'Paid',
+          paymentMethod: 'Cash',
+        }),
+      });
+
+      const res = await postLabInvoice(req);
+      expect(res.status).toBe(201);
+      const data = await res.json();
+
+      expect(data.createdOrderIds).toEqual(['REQ-901', 'REQ-902']);
+      expect(data.invoice.orderId).toBe('REQ-901');
+      expect(data.invoice.orderIds).toEqual(['REQ-901', 'REQ-902']);
+      expect(data.invoice.paymentStatus).toBe('Paid');
+      expect(data.invoice.paidAmount).toBe(800);
+      expect(data.invoice.balanceDue).toBe(0);
+
+      expect(LabOrder.create).toHaveBeenCalledTimes(2);
+      expect(LabOrder.create).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          orderId: 'REQ-901',
+          patientId: 'WALK-IN',
+          patientName: 'Tariq Mehmood',
+          specimenType: 'Fluoride Plasma',
+          doctorName: 'Walk-In / Self-Referred',
+          billingStatus: 'Paid',
+          status: 'Pending',
+          patientContact: expect.objectContaining({
+            email: 'tariq@example.com',
+            phone: '0300-1234567',
+          }),
+        })
+      );
+      expect(LabOrder.create).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          orderId: 'REQ-902',
+          specimenType: 'Midstream Urine',
+        })
+      );
+
+      // Flush fire-and-forget notification dispatch
+      await new Promise((r) => setTimeout(r, 0));
+      expect(dispatchNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientId: 'WALK-IN',
+          recipientEmail: 'tariq@example.com',
+          recipientPhone: '0300-1234567',
+          type: 'LAB_ORDER_CONFIRMED',
+          data: expect.objectContaining({
+            invoiceId: 'LAB-INV-901',
+            orderIds: ['REQ-901', 'REQ-902'],
+            totalAmount: 800,
+            paidAmount: 800,
+            balanceDue: 0,
+          }),
+        })
+      );
+    });
   });
 
   describe('POST /api/pharmacy/invoices — Authoritative Medicine Pricing & 409 Stock Block', () => {
@@ -350,6 +512,7 @@ describe('Route Handler Verification for Billing, Dispense & Inventory Fixes', (
       );
       Prescription.updateMany.mockResolvedValueOnce({});
       LabOrder.updateMany.mockResolvedValueOnce({});
+      LabOrder.updateMany.mockResolvedValueOnce({});
 
       const req = new Request('http://localhost:3000/api/billing/invoices', {
         method: 'POST',
@@ -375,6 +538,14 @@ describe('Route Handler Verification for Billing, Dispense & Inventory Fixes', (
       expect(Prescription.updateMany).toHaveBeenCalledWith(
         { consultationId: 'RX-500' },
         { paymentStatus: 'Paid' }
+      );
+      expect(LabOrder.updateMany).toHaveBeenCalledWith(
+        { orderId: { $in: ['REQ-500'] } },
+        { $set: { billingStatus: 'Paid', invoiceId: expect.any(String) } }
+      );
+      expect(LabOrder.updateMany).toHaveBeenCalledWith(
+        { orderId: { $in: ['REQ-500'] }, status: 'Pending' },
+        { $set: { status: 'In Progress' } }
       );
     });
   });
