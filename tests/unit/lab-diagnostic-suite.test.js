@@ -13,6 +13,9 @@ import {
   invoiceMatchesOrder,
   computeLabOutstandingBalance,
   formatReferringDoctor,
+  matchesCompletedQueueSearch,
+  paginateItems,
+  buildPaginationSequence,
 } from '@/lib/labCatalogUtils';
 import { formatLabReportEntries } from '@/lib/labReportDispatcher';
 
@@ -573,6 +576,79 @@ describe('Diagnostic Suite & Laboratory Billing Verification', () => {
       expect(formatReferringDoctor('Dr. Ayesha Siddiqui')).toBe('Dr. Ayesha Siddiqui');
       expect(formatReferringDoctor('Ayesha Siddiqui')).toBe('Dr. Ayesha Siddiqui');
       expect(formatReferringDoctor('')).toBe('Referring Physician');
+    });
+  });
+
+  describe('Completed Queue Search & Pagination Helpers', () => {
+    it('slices items cleanly using fixed page size 6 and clamps out-of-range pages', () => {
+      const items = Array.from({ length: 14 }, (_, idx) => ({ id: idx + 1 }));
+
+      const page1 = paginateItems(items, 1, 6);
+      expect(page1.totalItems).toBe(14);
+      expect(page1.totalPages).toBe(3);
+      expect(page1.currentPage).toBe(1);
+      expect(page1.startItem).toBe(1);
+      expect(page1.endItem).toBe(6);
+      expect(page1.pageItems.map((i) => i.id)).toEqual([1, 2, 3, 4, 5, 6]);
+
+      const page2 = paginateItems(items, 2, 6);
+      expect(page2.startItem).toBe(7);
+      expect(page2.endItem).toBe(12);
+      expect(page2.pageItems.map((i) => i.id)).toEqual([7, 8, 9, 10, 11, 12]);
+
+      const page3 = paginateItems(items, 3, 6);
+      expect(page3.startItem).toBe(13);
+      expect(page3.endItem).toBe(14);
+      expect(page3.pageItems.map((i) => i.id)).toEqual([13, 14]);
+
+      const clampedHigh = paginateItems(items, 9, 6);
+      expect(clampedHigh.currentPage).toBe(3);
+      expect(clampedHigh.pageItems.map((i) => i.id)).toEqual([13, 14]);
+
+      const empty = paginateItems([], 2, 6);
+      expect(empty).toEqual({
+        pageItems: [],
+        currentPage: 1,
+        totalPages: 1,
+        totalItems: 0,
+        startItem: 0,
+        endItem: 0,
+      });
+    });
+
+    it('builds compact pagination sequences with ellipsis markers for large page counts', () => {
+      expect(buildPaginationSequence(1, 1)).toEqual([]);
+      expect(buildPaginationSequence(1, 3)).toEqual([1, 2, 3]);
+      expect(buildPaginationSequence(4, 7)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect(buildPaginationSequence(1, 10)).toEqual([1, 2, 3, 4, '...', 10]);
+      expect(buildPaginationSequence(5, 10)).toEqual([1, '...', 4, 5, 6, '...', 10]);
+      expect(buildPaginationSequence(9, 10)).toEqual([1, '...', 7, 8, 9, 10]);
+    });
+
+    it('matches completed queue cards across patient, order IDs, consultation ID, invoice ID, and tests', () => {
+      const sampleItem = {
+        consultationId: 'CON-1008',
+        order: {
+          orderId: 'REQ-315',
+          patientId: 'PAT-017',
+          patientName: 'Muhammad Ahmed',
+          testName: 'Urine Routine Examination (Urine R/E)',
+        },
+        orders: [
+          { orderId: 'REQ-315', testName: 'Urine Routine Examination (Urine R/E)' },
+          { orderId: 'REQ-314', testName: 'Complete Blood Count (CBC) with ESR' },
+        ],
+        invoice: { invoiceId: 'LAB-INV-713' },
+      };
+
+      expect(matchesCompletedQueueSearch(sampleItem, '')).toBe(true);
+      expect(matchesCompletedQueueSearch(sampleItem, '  ahmed ')).toBe(true);
+      expect(matchesCompletedQueueSearch(sampleItem, 'pat-017')).toBe(true);
+      expect(matchesCompletedQueueSearch(sampleItem, 'req-314')).toBe(true);
+      expect(matchesCompletedQueueSearch(sampleItem, 'con-1008')).toBe(true);
+      expect(matchesCompletedQueueSearch(sampleItem, 'cbc')).toBe(true);
+      expect(matchesCompletedQueueSearch(sampleItem, 'lab-inv-713')).toBe(true);
+      expect(matchesCompletedQueueSearch(sampleItem, 'lipid profile')).toBe(false);
     });
   });
 });
