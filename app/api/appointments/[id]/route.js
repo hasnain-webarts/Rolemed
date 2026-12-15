@@ -5,6 +5,7 @@ import Appointment from '@/models/Appointment';
 import User from '@/models/User';
 import AuditLog from '@/models/AuditLog';
 import escapeRegex from '@/lib/escapeRegex';
+import { allocateDoctorQueueNumber } from '@/lib/queueUtils';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -73,6 +74,16 @@ export async function PATCH(req, { params }) {
       );
     }
 
+    if (existing.status === 'Completed' || existing.status === 'Cancelled') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Appointment ${existing.appointmentId} is already ${existing.status} and cannot be modified.`,
+        },
+        { status: 409, headers: NO_CACHE_HEADERS }
+      );
+    }
+
     const targetDate = body.date || existing.date;
     const targetDoctorName = body.doctorName || existing.doctorName;
 
@@ -110,7 +121,7 @@ export async function PATCH(req, { params }) {
         // 2. Weekly schedule off-duty check
         if (doctor.weeklySchedule && doctor.weeklySchedule.length > 0) {
           const dateObj = new Date(`${targetDate}T12:00:00Z`);
-          const dayOfWeek = dateObj.toLocaleDateString('en-US', { weekday: 'long' });
+          const dayOfWeek = dateObj.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
           const daySlot = doctor.weeklySchedule.find(
             (s) => s.day && s.day.toLowerCase() === dayOfWeek.toLowerCase()
           );
@@ -132,6 +143,10 @@ export async function PATCH(req, { params }) {
       }
     }
 
+    const scheduleChanged =
+      (body.date !== undefined && body.date !== existing.date) ||
+      (body.doctorName !== undefined && body.doctorName !== existing.doctorName);
+
     // Strict allowlist update (prevent mass assignment of appointmentId, patientId, etc.)
     const allowedFields = [
       'doctorName',
@@ -149,6 +164,18 @@ export async function PATCH(req, { params }) {
         existing[field] = body[field];
       }
     }
+
+    if (scheduleChanged && body.queueNumber === undefined) {
+      const nextQueueNumber = await allocateDoctorQueueNumber(targetDate, targetDoctorName);
+      existing.queueNumber = nextQueueNumber;
+      if (
+        body.time === undefined &&
+        /^Token #\d+$/i.test(String(existing.time || '').trim())
+      ) {
+        existing.time = `Token #${String(nextQueueNumber).padStart(2, '0')}`;
+      }
+    }
+
     await existing.save();
 
     try {
@@ -156,8 +183,8 @@ export async function PATCH(req, { params }) {
         action: 'UPDATE',
         module: 'Appointments',
         description: `Updated appointment ${existing.appointmentId} (${body.status ? `status: ${body.status}` : ''}${body.date ? ` date: ${body.date}` : ''})`,
-        user: 'Desk / Staff',
-        userRole: 'staff',
+        user: auth.user?.name || 'Desk / Staff',
+        userRole: auth.user?.role || 'receptionist',
         alert: false,
       });
     } catch (auditErr) {
@@ -170,11 +197,7 @@ export async function PATCH(req, { params }) {
       appointment: existing,
     }, { headers: NO_CACHE_HEADERS });
   } catch (error) {
-    console.error('[API Appointment [id] PATCH Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update appointment' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Failed to update appointment');
   }
 }
 
@@ -186,31 +209,40 @@ export async function DELETE(req, { params }) {
     await connectDB();
     const { id } = await params;
 
-    const appointment = await Appointment.findOneAndUpdate(
-      {
-        $or: [
-          { appointmentId: id.toUpperCase() },
-          { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null },
-        ],
-      },
-      { $set: { status: 'Cancelled' } },
-      { new: true }
-    );
+    const existing = await Appointment.findOne({
+      $or: [
+        { appointmentId: id.toUpperCase() },
+        { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null },
+      ],
+    });
 
-    if (!appointment) {
+    if (!existing) {
       return NextResponse.json(
         { success: false, error: 'Appointment not found' },
         { status: 404, headers: NO_CACHE_HEADERS }
       );
     }
 
+    if (existing.status === 'Completed' || existing.status === 'Cancelled') {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Appointment ${existing.appointmentId} is already ${existing.status} and cannot be cancelled.`,
+        },
+        { status: 409, headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    existing.status = 'Cancelled';
+    const appointment = await existing.save();
+
     try {
       await AuditLog.create({
         action: 'CANCEL',
         module: 'Appointments',
         description: `Cancelled appointment ${appointment.appointmentId} for ${appointment.patientName}`,
-        user: 'Desk / Staff',
-        userRole: 'staff',
+        user: auth.user?.name || 'Desk / Staff',
+        userRole: auth.user?.role || 'receptionist',
         alert: false,
       });
     } catch (auditErr) {

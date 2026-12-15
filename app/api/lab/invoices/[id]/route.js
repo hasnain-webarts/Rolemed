@@ -36,11 +36,6 @@ export async function GET(req, { params }) {
       );
     }
 
-    await LabOrder.updateMany(
-      { invoiceId: invoice.invoiceId },
-      { $set: { billingStatus: 'Unbilled', invoiceId: '' } }
-    ).catch(() => {});
-
     return NextResponse.json(
       {
         success: true,
@@ -50,11 +45,7 @@ export async function GET(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Invoice [id] GET Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error fetching lab invoice' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error fetching lab invoice');
   }
 }
 
@@ -100,6 +91,14 @@ export async function PATCH(req, { params }) {
       existingInvoice.paymentStatus = body.paymentStatus;
       if (body.paymentStatus === 'Paid') {
         existingInvoice.paidAmount = existingInvoice.totalAmount;
+        existingInvoice.balanceDue = 0;
+      } else if (body.paymentStatus === 'Unpaid') {
+        existingInvoice.paidAmount = 0;
+        existingInvoice.advancePaid = 0;
+        existingInvoice.balanceDue = existingInvoice.totalAmount;
+      } else if (body.paymentStatus === 'Waived') {
+        existingInvoice.paidAmount = 0;
+        existingInvoice.advancePaid = 0;
         existingInvoice.balanceDue = 0;
       }
     }
@@ -172,11 +171,7 @@ export async function PATCH(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Invoice [id] PATCH Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error updating lab invoice' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error updating lab invoice');
   }
 }
 
@@ -203,6 +198,15 @@ export async function DELETE(req, { params }) {
     }
 
     await LabOrder.updateMany(
+      {
+        invoiceId: invoice.invoiceId,
+        consultationId: invoice.invoiceId,
+        status: 'Pending',
+      },
+      { $set: { status: 'Cancelled', billingStatus: 'Unbilled', invoiceId: '' } }
+    ).catch(() => {});
+
+    await LabOrder.updateMany(
       { invoiceId: invoice.invoiceId },
       { $set: { billingStatus: 'Unbilled', invoiceId: '' } }
     ).catch(() => {});
@@ -215,11 +219,7 @@ export async function DELETE(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Invoice [id] DELETE Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error deleting lab invoice' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error deleting lab invoice');
   }
 }
 

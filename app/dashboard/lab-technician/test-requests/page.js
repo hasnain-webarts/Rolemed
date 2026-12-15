@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useMemo, Fragment } from 'react';
+import { useState, useEffect, useMemo, useRef, Fragment, Suspense } from 'react';
 import { useSession } from 'next-auth/react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   Search,
@@ -19,7 +20,8 @@ import {
   Eye,
   AlertTriangle,
   Receipt,
-  CreditCard,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
@@ -28,12 +30,26 @@ import {
   buildInitialMetricValues,
   buildCatalogSubmission,
   groupLabOrdersByBatch,
+  validateLabResultSubmission,
+  formatLabReportEntries,
+  formatReferringDoctor,
+  paginateItems,
+  buildPaginationSequence,
 } from '@/lib/labCatalogUtils';
 
-export default function TestRequests() {
+const TEST_REQUESTS_PAGE_SIZE = 8;
+const VALID_REQUEST_TABS = new Set(['all', 'Pending', 'In Progress', 'Completed', 'Critical', 'Rejected']);
+
+function TestRequestsInner() {
   const { data: session } = useSession();
-  const [activeTab, setActiveTab] = useState('Pending'); // 'Pending' | 'In Progress' | 'Completed' | 'all'
+  const searchParams = useSearchParams();
+  const querySearch = searchParams.get('search') || '';
+  const queryTab = searchParams.get('tab') || '';
+  const appliedQueryKeyRef = useRef('');
+
+  const [activeTab, setActiveTab] = useState('Pending'); // 'all' | 'Pending' | 'In Progress' | 'Completed' | 'Critical' | 'Rejected'
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(true);
@@ -43,10 +59,12 @@ export default function TestRequests() {
   // Orders and Tab Statistics
   const [orders, setOrders] = useState([]);
   const [stats, setStats] = useState({
+    totalOrders: 0,
     pending: 0,
     inProgress: 0,
     completed: 0,
     critical: 0,
+    rejected: 0,
   });
 
   // Processing & Results Modal State
@@ -54,6 +72,7 @@ export default function TestRequests() {
   const [viewingReq, setViewingReq] = useState(null);
   const [catalogTests, setCatalogTests] = useState([]);
   const [dynamicMetrics, setDynamicMetrics] = useState({});
+  const [modalError, setModalError] = useState('');
 
   // Diagnostic sub-parameters state
   // CBC
@@ -80,14 +99,45 @@ export default function TestRequests() {
   const [generalFindings, setGeneralFindings] = useState('');
   const [isCritical, setIsCritical] = useState(false);
 
+  useEffect(() => {
+    const cleanSearch = querySearch.trim();
+    const cleanTab = queryTab.trim();
+    if (!cleanSearch && !cleanTab) return;
+    const queryKey = `${cleanSearch}::${cleanTab}`;
+    if (appliedQueryKeyRef.current === queryKey) return;
+    appliedQueryKeyRef.current = queryKey;
+
+    const timer = setTimeout(() => {
+      if (cleanSearch) {
+        setActiveTab('all');
+        setSearchQuery(cleanSearch);
+        setCurrentPage(1);
+      } else if (VALID_REQUEST_TABS.has(cleanTab)) {
+        setActiveTab(cleanTab);
+        setCurrentPage(1);
+      }
+    }, 0);
+
+    return () => clearTimeout(timer);
+  }, [querySearch, queryTab]);
+
   // Fetch Test Requests & Diagnostic Catalog with Cache Elimination
   useEffect(() => {
     let ignore = false;
     async function loadTestRequests() {
       setLoading(true);
       try {
+        let ordersUrl = '/api/lab-orders?limit=200';
+        if (activeTab === 'Pending' || activeTab === 'In Progress' || activeTab === 'Completed') {
+          ordersUrl = `/api/lab-orders?status=${encodeURIComponent(activeTab)}&limit=200`;
+        } else if (activeTab === 'Critical') {
+          ordersUrl = '/api/lab-orders?critical=true&limit=200';
+        } else if (activeTab === 'Rejected') {
+          ordersUrl = '/api/lab-orders?status=rejected&limit=200';
+        }
+
         const [ordersRes, catalogRes] = await Promise.all([
-          fetch('/api/lab-orders?limit=150', { cache: 'no-store' }),
+          fetch(ordersUrl, { cache: 'no-store' }),
           fetch('/api/lab/tests', { cache: 'no-store' }).catch(() => null),
         ]);
         const data = await ordersRes.json();
@@ -95,9 +145,14 @@ export default function TestRequests() {
         if (!ignore) {
           if (data.success) {
             setOrders(data.labOrders || []);
-            if (data.stats) {
-              setStats(data.stats);
-            }
+            setStats({
+              totalOrders: data.totalOrders ?? (data.labOrders || []).length,
+              pending: data.stats?.pending ?? 0,
+              inProgress: data.stats?.inProgress ?? 0,
+              completed: data.stats?.completed ?? 0,
+              critical: data.stats?.critical ?? 0,
+              rejected: data.stats?.rejected ?? 0,
+            });
           }
           if (catalogData?.success && Array.isArray(catalogData.tests)) {
             setCatalogTests(catalogData.tests);
@@ -119,11 +174,12 @@ export default function TestRequests() {
     return () => {
       ignore = true;
     };
-  }, [refreshKey]);
+  }, [refreshKey, activeTab]);
 
   // Open Parameter Form Modal & Pre-fill
   const openProcessingModal = (req) => {
     setProcessingReq(req);
+    setModalError('');
     setIsCritical(Boolean(req.criticalAlert));
     setGeneralFindings(req.findings || '');
 
@@ -256,8 +312,29 @@ export default function TestRequests() {
     e.preventDefault();
     if (!processingReq) return;
 
+    const legacyHasMetricValue = [
+      hb, wbc, rbc, platelets,
+      glucose, hba1c,
+      cholesterol, triglycerides, hdl, ldl,
+      alt, ast, bilirubin,
+      creatinine, bun,
+    ].some((v) => String(v || '').trim() !== '');
+
+    const validation = validateLabResultSubmission({
+      catalogTest: matchedCatalogTest,
+      dynamicMetrics,
+      generalFindings,
+      legacyHasMetricValue,
+    });
+
+    if (!validation.ok) {
+      setModalError(validation.error);
+      return;
+    }
+
     setSubmitting(true);
     setErrorMsg('');
+    setModalError('');
 
     let resultString = '';
     let metrics = {};
@@ -368,7 +445,17 @@ export default function TestRequests() {
     });
   }, [orders, activeTab, searchQuery]);
 
-  const groupedRequests = groupLabOrdersByBatch(filteredRequests);
+  const groupedRequests = useMemo(() => groupLabOrdersByBatch(filteredRequests), [filteredRequests]);
+
+  const requestsPagination = useMemo(
+    () => paginateItems(groupedRequests, currentPage, TEST_REQUESTS_PAGE_SIZE),
+    [groupedRequests, currentPage]
+  );
+
+  const requestsPageNumbers = useMemo(
+    () => buildPaginationSequence(requestsPagination.currentPage, requestsPagination.totalPages),
+    [requestsPagination.currentPage, requestsPagination.totalPages]
+  );
 
   // Fallback: determine which legacy hardcoded parameter form inputs to display
   const testCategory = useMemo(() => {
@@ -458,7 +545,10 @@ export default function TestRequests() {
             <div className="flex items-center gap-1.5 p-1 bg-surface-container/40 rounded-2xl border border-outline-variant/20 overflow-x-auto">
               <button
                 type="button"
-                onClick={() => setActiveTab('all')}
+                onClick={() => {
+                  setActiveTab('all');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'all'
                   ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
                   : 'text-outline hover:text-on-surface'
@@ -467,13 +557,16 @@ export default function TestRequests() {
                 <Filter className="w-3.5 h-3.5 text-outline" />
                 All Requests
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-surface-container text-outline font-black">
-                  {orders.length}
+                  {stats.totalOrders}
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setActiveTab('Pending')}
+                onClick={() => {
+                  setActiveTab('Pending');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'Pending'
                   ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
                   : 'text-outline hover:text-on-surface'
@@ -488,7 +581,10 @@ export default function TestRequests() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('In Progress')}
+                onClick={() => {
+                  setActiveTab('In Progress');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'In Progress'
                   ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
                   : 'text-outline hover:text-on-surface'
@@ -503,7 +599,10 @@ export default function TestRequests() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('Completed')}
+                onClick={() => {
+                  setActiveTab('Completed');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'Completed'
                   ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
                   : 'text-outline hover:text-on-surface'
@@ -518,7 +617,10 @@ export default function TestRequests() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('Critical')}
+                onClick={() => {
+                  setActiveTab('Critical');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'Critical'
                   ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
                   : 'text-outline hover:text-on-surface'
@@ -527,13 +629,16 @@ export default function TestRequests() {
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
                 Critical / Stat Alert
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500/15 text-rose-600 dark:text-rose-400 font-black">
-                  {orders.filter((o) => o.criticalAlert || o.priority === 'Emergency').length}
+                  {stats.critical}
                 </span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setActiveTab('Rejected')}
+                onClick={() => {
+                  setActiveTab('Rejected');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'Rejected'
                   ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
                   : 'text-outline hover:text-on-surface'
@@ -542,7 +647,7 @@ export default function TestRequests() {
                 <X className="w-3.5 h-3.5 text-rose-500" />
                 Specimen Rejected
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-rose-500/15 text-rose-600 dark:text-rose-400 font-black">
-                  {orders.filter((o) => o.status === 'Specimen Rejected' || o.status === 'Recollection Requested').length}
+                  {stats.rejected}
                 </span>
               </button>
             </div>
@@ -553,7 +658,10 @@ export default function TestRequests() {
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
                 placeholder="Search patient, order ID, or test..."
                 className="pl-9 pr-4 py-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:outline-none focus:ring-1 focus:ring-primary w-full sm:w-64"
               />
@@ -577,13 +685,15 @@ export default function TestRequests() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-variant/10">
-                  {groupedRequests.map((group) => {
+                  {requestsPagination.pageItems.map((group) => {
                     const unbilledBatchOrders = group.orders.filter(
                       (o) =>
                         o.billingStatus !== 'Paid' &&
+                        o.billingStatus !== 'Waived' &&
                         o.status !== 'Cancelled' &&
                         o.status !== 'Specimen Rejected'
                     );
+                    const isCounterBatch = String(group.consultationId || '').startsWith('LAB-INV-');
 
                     return (
                       <Fragment key={group.groupKey}>
@@ -598,10 +708,10 @@ export default function TestRequests() {
                                   <span className="font-bold text-on-surface">{group.patientName}</span>
                                   <span className="text-outline font-mono text-[10px]">({group.patientId})</span>
                                   <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface font-semibold text-[10px]">
-                                    {group.orders.length} Tests in Same Consultation
+                                    {group.orders.length} Tests in {isCounterBatch ? 'Lab Counter Batch' : 'Same Consultation'}
                                   </span>
                                   <span className="text-outline text-[10px]">
-                                    {group.doctorName || 'Consultant'} • {group.date}
+                                    {formatReferringDoctor(group.doctorName)} • {group.date}
                                   </span>
                                 </div>
 
@@ -652,7 +762,7 @@ export default function TestRequests() {
                             </td>
 
                             <td className="p-3.5">
-                              <span className="text-on-surface font-medium">{req.doctorName || 'Attending Physician'}</span>
+                              <span className="text-on-surface font-medium">{formatReferringDoctor(req.doctorName)}</span>
                               {req.consultationId && (
                                 <span className="block text-[10px] text-outline font-mono">{req.consultationId}</span>
                               )}
@@ -697,7 +807,7 @@ export default function TestRequests() {
 
                             <td className="p-3.5 text-right">
                               <div className="flex items-center justify-end gap-2">
-                                {req.status === 'Pending' && (
+                                {(req.status === 'Pending' || req.status === 'Recollection Requested') && (
                                   <>
                                     <button
                                       type="button"
@@ -707,15 +817,17 @@ export default function TestRequests() {
                                       <Play className="w-3 h-3" />
                                       Collect Specimen
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRejectSpecimen(req)}
-                                      className="cursor-pointer px-2 py-1.5 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[11px] font-semibold transition-all flex items-center gap-1"
-                                      title="Reject compromised specimen"
-                                    >
-                                      <X className="w-3 h-3" />
-                                      Reject
-                                    </button>
+                                    {req.status === 'Pending' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRejectSpecimen(req)}
+                                        className="cursor-pointer px-2 py-1.5 rounded-xl border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[11px] font-semibold transition-all flex items-center gap-1"
+                                        title="Reject compromised specimen"
+                                      >
+                                        <X className="w-3 h-3" />
+                                        Reject
+                                      </button>
+                                    )}
                                   </>
                                 )}
 
@@ -753,7 +865,7 @@ export default function TestRequests() {
                                   </button>
                                 )}
 
-                                {req.status === 'Pending' && (
+                                {(req.status === 'Pending' || req.status === 'Recollection Requested') && (
                                   <button
                                     type="button"
                                     onClick={() => openProcessingModal(req)}
@@ -777,13 +889,21 @@ export default function TestRequests() {
                                       href={`/dashboard/lab-technician/billing?orderId=${encodeURIComponent(req.orderId || req._id)}&patientId=${encodeURIComponent(req.patientId || '')}${req.consultationId ? `&consultationId=${encodeURIComponent(req.consultationId)}` : ''}`}
                                       className={`cursor-pointer px-2.5 py-1.5 rounded-xl font-bold text-[11px] transition-all flex items-center gap-1 shadow-xs ${req.billingStatus === 'Paid'
                                         ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
-                                        : req.billingStatus === 'Advance Paid'
-                                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25'
-                                          : 'bg-primary text-on-primary hover:opacity-90'
+                                        : req.billingStatus === 'Waived'
+                                          ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 hover:bg-indigo-500/20'
+                                          : req.billingStatus === 'Advance Paid'
+                                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25'
+                                            : 'bg-primary text-on-primary hover:opacity-90'
                                         }`}
                                     >
                                       <Receipt className="w-3 h-3" />
-                                      {req.billingStatus === 'Paid' ? 'Paid / Receipt' : req.billingStatus === 'Advance Paid' ? 'Settle Balance' : 'Settle / Bill Test'}
+                                      {req.billingStatus === 'Paid'
+                                        ? 'Paid / Receipt'
+                                        : req.billingStatus === 'Waived'
+                                          ? 'Waived / Receipt'
+                                          : req.billingStatus === 'Advance Paid'
+                                            ? 'Settle Balance'
+                                            : 'Settle / Bill Test'}
                                     </Link>
                                   </div>
                                 )}
@@ -807,6 +927,64 @@ export default function TestRequests() {
                 </tbody>
               </table>
             </div>
+
+            {requestsPagination.totalPages > 1 && (
+              <div className="px-4 py-3 border-t border-outline-variant/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface-container/10">
+                <span className="text-xs text-outline font-medium">
+                  Showing {requestsPagination.startItem}–{requestsPagination.endItem} of{' '}
+                  {requestsPagination.totalItems} request{' '}
+                  {requestsPagination.totalItems === 1 ? 'group' : 'groups'}
+                </span>
+
+                <nav aria-label="Test requests pagination" className="flex items-center gap-1 flex-wrap">
+                  <button
+                    type="button"
+                    disabled={requestsPagination.currentPage <= 1}
+                    onClick={() => setCurrentPage(Math.max(1, requestsPagination.currentPage - 1))}
+                    className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-xs font-semibold text-on-surface hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-1"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+
+                  {requestsPageNumbers.map((token, idx) =>
+                    token === '...' ? (
+                      <span key={`ellipsis-${idx}`} className="px-1.5 text-xs text-outline select-none">
+                        ...
+                      </span>
+                    ) : (
+                      <button
+                        key={token}
+                        type="button"
+                        onClick={() => setCurrentPage(token)}
+                        aria-current={token === requestsPagination.currentPage ? 'page' : undefined}
+                        className={`cursor-pointer min-w-[30px] px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                          token === requestsPagination.currentPage
+                            ? 'bg-primary text-on-primary shadow-xs'
+                            : 'border border-outline-variant/30 bg-surface-container-lowest text-on-surface hover:bg-surface-container'
+                        }`}
+                      >
+                        {token}
+                      </button>
+                    )
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={requestsPagination.currentPage >= requestsPagination.totalPages}
+                    onClick={() =>
+                      setCurrentPage(
+                        Math.min(requestsPagination.totalPages, requestsPagination.currentPage + 1)
+                      )
+                    }
+                    className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-xs font-semibold text-on-surface hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-1"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </nav>
+              </div>
+            )}
           </div>
         </div>
 
@@ -821,7 +999,10 @@ export default function TestRequests() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setProcessingReq(null)}
+                  onClick={() => {
+                    setProcessingReq(null);
+                    setModalError('');
+                  }}
                   className="cursor-pointer p-1 rounded-lg hover:bg-surface-container text-outline"
                 >
                   <X className="w-4 h-4" />
@@ -829,13 +1010,28 @@ export default function TestRequests() {
               </div>
 
               <form onSubmit={handleProcessSubmit} className="p-6 space-y-4 overflow-y-auto text-xs flex-1">
+                {modalError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{modalError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setModalError('')}
+                      className="cursor-pointer p-0.5 rounded hover:bg-rose-500/10"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 {/* Order Summary Pill */}
                 <div className="bg-surface-container/30 p-3.5 rounded-xl border border-outline-variant/10 flex justify-between items-center">
                   <div>
                     <span className="font-mono font-bold text-primary mr-2">{processingReq.orderId}</span>
                     <span className="font-bold text-on-surface text-sm">{processingReq.patientName}</span>
                     <p className="text-[10px] text-outline mt-0.5">
-                      {processingReq.testName} • Referred by {processingReq.doctorName || 'Attending Physician'}
+                      {processingReq.testName} • Referred by {formatReferringDoctor(processingReq.doctorName)}
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-primary/10 text-primary font-bold text-[10px]">
@@ -876,16 +1072,20 @@ export default function TestRequests() {
                           <div key={m.key}>
                             <label className="block text-[10px] text-outline font-semibold mb-1">
                               {m.name} {hintText}
-                              {m.isRequired === false && (
+                              {m.isRequired === false ? (
                                 <span className="ml-1 text-outline/70 font-normal">(Optional)</span>
+                              ) : (
+                                <span className="text-rose-500 ml-0.5">*</span>
                               )}
                             </label>
                             {m.fieldType === 'select' && Array.isArray(m.options) && m.options.length > 0 ? (
                               <select
+                                required={m.isRequired !== false}
                                 value={dynamicMetrics[m.key] ?? ''}
-                                onChange={(e) =>
-                                  setDynamicMetrics((prev) => ({ ...prev, [m.key]: e.target.value }))
-                                }
+                                onChange={(e) => {
+                                  if (modalError) setModalError('');
+                                  setDynamicMetrics((prev) => ({ ...prev, [m.key]: e.target.value }));
+                                }}
                                 className="w-full p-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:outline-none"
                               >
                                 <option value="">Select {m.name}...</option>
@@ -898,11 +1098,13 @@ export default function TestRequests() {
                             ) : (
                               <input
                                 type="text"
+                                required={m.isRequired !== false}
                                 inputMode={m.fieldType === 'number' ? 'decimal' : 'text'}
                                 value={dynamicMetrics[m.key] ?? ''}
-                                onChange={(e) =>
-                                  setDynamicMetrics((prev) => ({ ...prev, [m.key]: e.target.value }))
-                                }
+                                onChange={(e) => {
+                                  if (modalError) setModalError('');
+                                  setDynamicMetrics((prev) => ({ ...prev, [m.key]: e.target.value }));
+                                }}
                                 placeholder={
                                   m.referenceRange ? `Ref: ${m.referenceRange}` : `Enter ${m.name}...`
                                 }
@@ -1163,8 +1365,12 @@ export default function TestRequests() {
                   </label>
                   <textarea
                     rows={3}
+                    required={!matchedCatalogTest && testCategory === 'general'}
                     value={generalFindings}
-                    onChange={(e) => setGeneralFindings(e.target.value)}
+                    onChange={(e) => {
+                      if (modalError) setModalError('');
+                      setGeneralFindings(e.target.value);
+                    }}
                     placeholder="Enter diagnostic summary, microscopic observations, or clinical notes..."
                     className="w-full p-3 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:outline-none focus:ring-1 focus:ring-primary"
                   />
@@ -1195,7 +1401,10 @@ export default function TestRequests() {
                 <div className="pt-2 flex items-center justify-end gap-3 border-t border-outline-variant/10">
                   <button
                     type="button"
-                    onClick={() => setProcessingReq(null)}
+                    onClick={() => {
+                      setProcessingReq(null);
+                      setModalError('');
+                    }}
                     className="cursor-pointer px-4 py-2 border border-outline-variant/30 rounded-xl font-semibold hover:bg-surface-container text-outline"
                   >
                     Cancel
@@ -1226,8 +1435,8 @@ export default function TestRequests() {
         {/* View Released Findings Modal */}
         {viewingReq && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in">
-            <div className="bg-surface-container-lowest border border-outline-variant/20 rounded-2xl w-full max-w-240 shadow-2xl overflow-hidden">
-              <div className="p-4 border-b border-outline-variant/10 flex items-center justify-between bg-surface-container/30">
+            <div className="bg-surface-container-lowest border border-outline-variant/20 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+              <div className="p-4 border-b border-outline-variant/10 flex items-center justify-between bg-surface-container/30 shrink-0">
                 <div className="flex items-center gap-2">
                   <FileCheck className="w-4 h-4 text-emerald-500" />
                   <span className="font-bold text-sm">Released Diagnostic Findings</span>
@@ -1241,15 +1450,24 @@ export default function TestRequests() {
                 </button>
               </div>
 
-              <div className="p-6 space-y-4 text-xs">
+              <div className="p-6 space-y-4 text-xs overflow-y-auto flex-1">
                 <div className="flex justify-between items-start border-b border-outline-variant/10 pb-3">
                   <div>
                     <span className="font-mono font-bold text-sm text-primary block">{viewingReq.orderId}</span>
                     <span className="font-bold text-base text-on-surface">{viewingReq.testName}</span>
-                    <p className="text-[11px] text-outline mt-0.5">Patient: {viewingReq.patientName} ({viewingReq.patientId})</p>
+                    <p className="text-[11px] text-outline mt-0.5">
+                      Patient: {viewingReq.patientName} ({viewingReq.patientId}) •{' '}
+                      {formatReferringDoctor(viewingReq.doctorName)}
+                    </p>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-600 font-bold text-[10px]">
-                    Released
+                  <span
+                    className={`px-2.5 py-1 rounded-full font-bold text-[10px] ${
+                      viewingReq.criticalAlert || viewingReq.priority === 'Emergency'
+                        ? 'bg-rose-500/10 text-rose-600'
+                        : 'bg-emerald-500/10 text-emerald-600'
+                    }`}
+                  >
+                    {viewingReq.criticalAlert || viewingReq.priority === 'Emergency' ? 'Critical / Released' : 'Released'}
                   </span>
                 </div>
 
@@ -1262,41 +1480,54 @@ export default function TestRequests() {
                   </p>
                 </div>
 
-                {viewingReq.resultMetrics &&
-                  Object.entries(viewingReq.resultMetrics).filter(
-                    ([, v]) => v !== '' && v !== null && v !== undefined
-                  ).length > 0 && (
+                {(() => {
+                  const formatted = formatLabReportEntries([viewingReq], catalogTests)[0];
+                  const metricRows = formatted?.metricRows || [];
+                  if (metricRows.length === 0) return null;
+
+                  return (
                     <div className="space-y-1.5">
                       <span className="text-[10px] font-bold text-outline uppercase tracking-wider block">
                         Recorded Clinical Metrics
                       </span>
-                      <div className="grid grid-cols-2 gap-2">
-                        {Object.entries(viewingReq.resultMetrics)
-                          .filter(([, v]) => v !== '' && v !== null && v !== undefined)
-                          .map(([key, val]) => (
-                            <div key={key} className="p-2 rounded-lg bg-surface-container/20 border border-outline-variant/10 flex justify-between">
-                              <span className="text-outline uppercase text-[10px] font-mono">{key}:</span>
-                              <span className="font-bold text-on-surface">{String(val)}</span>
-                            </div>
-                          ))}
+                      <div className="border border-outline-variant/15 rounded-xl overflow-hidden">
+                        <table className="w-full text-left">
+                          <thead className="bg-surface-container/50 text-[10px] text-outline font-bold">
+                            <tr>
+                              <th className="p-2.5">Parameter</th>
+                              <th className="p-2.5">Observed Value</th>
+                              <th className="p-2.5 text-right">Normal Reference</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-outline-variant/10">
+                            {metricRows.map((row, idx) => (
+                              <tr key={`${row.name}-${idx}`} className="hover:bg-surface-container/20">
+                                <td className="p-2.5 font-semibold text-primary">{row.name}</td>
+                                <td className="p-2.5 font-bold text-on-surface">{row.value}</td>
+                                <td className="p-2.5 text-right text-outline">{row.referenceRange || '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     </div>
-                  )}
+                  );
+                })()}
 
                 <div className="text-[10px] text-outline flex justify-between items-center pt-2 border-t border-outline-variant/10">
                   <span>Processed by: {viewingReq.processedBy || session?.user?.name || 'Laboratory Technologist'}</span>
                   <span>Completed: {viewingReq.date}</span>
                 </div>
+              </div>
 
-                <div className="pt-2 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setViewingReq(null)}
-                    className="cursor-pointer px-4 py-2 bg-primary text-on-primary rounded-xl font-bold hover:opacity-90"
-                  >
-                    Close
-                  </button>
-                </div>
+              <div className="p-4 border-t border-outline-variant/10 bg-surface-container/20 flex justify-end shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setViewingReq(null)}
+                  className="cursor-pointer px-4 py-2 bg-primary text-on-primary rounded-xl font-bold text-xs hover:opacity-90"
+                >
+                  Close
+                </button>
               </div>
             </div>
           </div>
@@ -1305,5 +1536,22 @@ export default function TestRequests() {
         <Footer />
       </main>
     </div>
+  );
+}
+
+export default function TestRequests() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-screen bg-background">
+          <div className="flex items-center gap-2 text-sm text-outline">
+            <RefreshCw className="w-4 h-4 animate-spin text-primary" />
+            <span>Loading Test Requests Queue...</span>
+          </div>
+        </div>
+      }
+    >
+      <TestRequestsInner />
+    </Suspense>
   );
 }

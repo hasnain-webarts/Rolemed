@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { MdOutlineDashboard, MdOutlinePerson } from "react-icons/md";
-import { Calendar, Bed, ListOrdered, CalendarDays, X, CreditCard } from 'lucide-react';
+import { Calendar, Bed, ListOrdered, CalendarDays, X, CreditCard, Menu } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from "next/navigation";
 import { useSession, signOut } from 'next-auth/react';
@@ -11,6 +11,11 @@ function ReceptionistSidebar({ isOpen, onClose }) {
     const pathname = usePathname();
     const { data: session } = useSession();
     const [billingEnabled, setBillingEnabled] = useState(false);
+    const [internalOpen, setInternalOpen] = useState(false);
+
+    const isControlled = isOpen !== undefined;
+    const effectiveOpen = isControlled ? Boolean(isOpen) : internalOpen;
+    const handleClose = isControlled ? onClose : () => setInternalOpen(false);
 
     useEffect(() => {
         let isMounted = true;
@@ -27,7 +32,7 @@ function ReceptionistSidebar({ isOpen, onClose }) {
             })
             .catch(() => {});
         return () => { isMounted = false; };
-    }, []);
+    }, [pathname]);
 
     const userName = session?.user?.name || "Front Desk Officer";
     const userRole = session?.user?.role || "receptionist";
@@ -51,9 +56,21 @@ function ReceptionistSidebar({ isOpen, onClose }) {
 
     return (
         <>
-            {isOpen && (
+            {!isControlled && !effectiveOpen && (
+                <button
+                    type="button"
+                    onClick={() => setInternalOpen(true)}
+                    aria-label="Open reception navigation menu"
+                    className="lg:hidden fixed bottom-5 right-5 z-40 px-3.5 py-2.5 rounded-full bg-primary text-on-primary shadow-lg flex items-center gap-2 text-xs font-bold cursor-pointer hover:opacity-90 transition-all"
+                >
+                    <Menu size={18} />
+                    <span>Menu</span>
+                </button>
+            )}
+
+            {effectiveOpen && (
                 <div 
-                    onClick={onClose} 
+                    onClick={handleClose} 
                     className="fixed inset-0 bg-black/40 backdrop-blur-xs z-40 lg:hidden transition-opacity" 
                 />
             )}
@@ -61,17 +78,18 @@ function ReceptionistSidebar({ isOpen, onClose }) {
             <aside className={`
                 w-72 bg-surface-container-lowest border-r border-outline-variant/30 shrink-0 flex flex-col h-screen z-50
                 fixed lg:static top-0 left-0 transition-transform duration-300 ease-in-out
-                ${isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
+                ${effectiveOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
             `}>
                 <div className="p-margin border-b border-outline-variant/20 flex items-center justify-between">
                     <div>
                         <h1 className="font-headline-md text-headline-md font-bold text-primary tracking-tight">RB-HMS</h1>
                         <p className="text-[10px] font-label-caps text-outline uppercase mt-1">Reception Portal</p>
                     </div>
-                    {onClose && (
+                    {handleClose && (
                         <button 
-                            onClick={onClose}
-                            className="lg:hidden p-1 text-outline hover:text-primary rounded-lg"
+                            type="button"
+                            onClick={handleClose}
+                            className="lg:hidden p-1 text-outline hover:text-primary rounded-lg cursor-pointer"
                         >
                             <X size={20} />
                         </button>
@@ -85,7 +103,7 @@ function ReceptionistSidebar({ isOpen, onClose }) {
                             <Link
                                 key={link.label}
                                 href={link.link}
-                                onClick={onClose}
+                                onClick={handleClose}
                                 className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
                                     active
                                         ? 'bg-primary-container text-on-primary-container font-semibold clinical-shadow'

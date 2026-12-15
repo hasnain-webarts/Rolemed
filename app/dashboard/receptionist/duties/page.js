@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import Sidebar from "@/components/Receptionist_Sidebar";
 import Footer from "@/components/Footer";
+import ConfirmationModal from "@/components/ConfirmationModal";
 
 export default function ReceptionistDuties() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -22,6 +23,8 @@ export default function ReceptionistDuties() {
   const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmModalConfig, setConfirmModalConfig] = useState(null);
+  const [confirmActionLoading, setConfirmActionLoading] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   // Form State
@@ -104,7 +107,7 @@ export default function ReceptionistDuties() {
   const handleAssignDuty = async (e) => {
     e.preventDefault();
     if (!selectedStaffId || !shiftDate || !shiftType) {
-      alert("Please select a staff member and duty date.");
+      setErrorMsg("Please select a staff member and duty date.");
       return;
     }
 
@@ -149,23 +152,34 @@ export default function ReceptionistDuties() {
     }
   };
 
-  const handleRevokeDuty = async (id, staffName) => {
-    if (!confirm(`Are you sure you want to revoke the duty shift assignment for ${staffName}?`)) {
-      return;
-    }
+  const handleRevokeDuty = (id, staffName) => {
+    setConfirmModalConfig({
+      title: "Revoke Duty Shift Assignment",
+      description: `Are you sure you want to revoke the duty shift assignment for ${staffName}?`,
+      confirmLabel: "Revoke Shift",
+      cancelLabel: "Keep Shift",
+      variant: "danger",
+      onConfirm: async () => {
+        setConfirmActionLoading(true);
+        try {
+          const res = await fetch(`/api/admin/duty-rosters/${id}`, {
+            method: "DELETE",
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || "Failed to revoke duty shift");
 
-    try {
-      const res = await fetch(`/api/admin/duty-rosters/${id}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) throw new Error("Failed to revoke duty shift");
-
-      setSuccessMsg(`Duty shift for ${staffName} has been revoked.`);
-      setTimeout(() => setSuccessMsg(""), 3500);
-      setRefreshTrigger((k) => k + 1);
-    } catch (err) {
-      alert(err.message || "Error revoking shift");
-    }
+          setSuccessMsg(`Duty shift for ${staffName} has been revoked.`);
+          setConfirmModalConfig(null);
+          setTimeout(() => setSuccessMsg(""), 3500);
+          setRefreshTrigger((k) => k + 1);
+        } catch (err) {
+          setConfirmModalConfig(null);
+          setErrorMsg(err.message || "Error revoking shift");
+        } finally {
+          setConfirmActionLoading(false);
+        }
+      },
+    });
   };
 
   const filteredRoster = roster.filter((r) => {
@@ -260,6 +274,17 @@ export default function ReceptionistDuties() {
                   onChange={(e) => setLocation(e.target.value)}
                   className="w-full p-2.5 border border-outline-variant/40 rounded-xl bg-surface-container-lowest text-body-sm focus:outline-none focus:border-primary cursor-pointer"
                 >
+                  {![
+                    "Emergency Desk (ER)",
+                    "Main Reception Desk",
+                    "ICU Critical Care",
+                    "General Ward A",
+                    "General Ward B",
+                    "Outpatient Consultation (OPD)",
+                    "Diagnostic Laboratory",
+                    "Central Pharmacy",
+                  ].includes(location) &&
+                    location && <option value={location}>{location}</option>}
                   <option value="Emergency Desk (ER)">Emergency Desk (ER)</option>
                   <option value="Main Reception Desk">Main Reception Desk</option>
                   <option value="ICU Critical Care">ICU Critical Care</option>
@@ -394,6 +419,18 @@ export default function ReceptionistDuties() {
 
         <Footer />
       </main>
+
+      <ConfirmationModal
+        isOpen={Boolean(confirmModalConfig)}
+        onClose={() => setConfirmModalConfig(null)}
+        onConfirm={confirmModalConfig?.onConfirm}
+        title={confirmModalConfig?.title || ""}
+        description={confirmModalConfig?.description || ""}
+        confirmLabel={confirmModalConfig?.confirmLabel || "Confirm"}
+        cancelLabel={confirmModalConfig?.cancelLabel || "Cancel"}
+        variant={confirmModalConfig?.variant || "danger"}
+        loading={confirmActionLoading}
+      />
     </div>
   );
 }

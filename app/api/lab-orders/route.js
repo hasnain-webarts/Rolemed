@@ -24,18 +24,24 @@ export async function GET(req) {
     const status = searchParams.get('status') || '';
     const patientId = searchParams.get('patientId') || '';
     const priority = searchParams.get('priority') || '';
+    const critical = searchParams.get('critical') || '';
     const search = searchParams.get('search') || '';
-    const limit = parseInt(searchParams.get('limit') || '100', 10);
+    const rawLimit = Number.parseInt(searchParams.get('limit') || '100', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 200) : 100;
 
     const query = {};
 
     if (status && status.toLowerCase() !== 'all') {
-      // Normalize common lowercase status filters; pass through other valid enum statuses (e.g. 'Specimen Rejected', 'Recollection Requested') verbatim
-      if (status.toLowerCase() === 'pending') query.status = 'Pending';
-      else if (status.toLowerCase() === 'in progress' || status.toLowerCase() === 'inprogress') query.status = 'In Progress';
-      else if (status.toLowerCase() === 'completed') query.status = 'Completed';
-      else if (status.toLowerCase() === 'cancelled') query.status = 'Cancelled';
-      else query.status = status;
+      const normalizedStatus = status.toLowerCase();
+      if (normalizedStatus === 'pending') query.status = 'Pending';
+      else if (normalizedStatus === 'in progress' || normalizedStatus === 'inprogress') query.status = 'In Progress';
+      else if (normalizedStatus === 'completed') query.status = 'Completed';
+      else if (normalizedStatus === 'cancelled') query.status = 'Cancelled';
+      else if (normalizedStatus === 'rejected') {
+        query.status = { $in: ['Specimen Rejected', 'Recollection Requested'] };
+      } else {
+        query.status = status;
+      }
     }
 
     if (patientId) {
@@ -46,60 +52,87 @@ export async function GET(req) {
       query.priority = priority;
     }
 
+    const andFilters = [];
+
+    if (critical.toLowerCase() === 'true') {
+      andFilters.push({
+        $or: [{ criticalAlert: true }, { priority: 'Emergency' }],
+      });
+    }
+
     if (search && search.trim()) {
       const searchRegex = new RegExp(escapeRegex(search.trim()), 'i');
-      query.$or = [
-        { patientName: searchRegex },
-        { orderId: searchRegex },
-        { testName: searchRegex },
-        { findings: searchRegex },
-        { patientId: searchRegex },
-        { doctorName: searchRegex },
-      ];
+      andFilters.push({
+        $or: [
+          { patientName: searchRegex },
+          { orderId: searchRegex },
+          { testName: searchRegex },
+          { findings: searchRegex },
+          { patientId: searchRegex },
+          { doctorName: searchRegex },
+        ],
+      });
     }
 
-    const [labOrders, allForCounts] = await Promise.all([
+    if (andFilters.length === 1) {
+      Object.assign(query, andFilters[0]);
+    } else if (andFilters.length > 1) {
+      query.$and = andFilters;
+    }
+
+    const [labOrders, aggRows] = await Promise.all([
       LabOrder.find(query).sort({ createdAt: -1 }).limit(limit).lean(),
-      LabOrder.find({}).select('status priority criticalAlert').lean(),
+      LabOrder.aggregate([
+        {
+          $group: {
+            _id: null,
+            totalOrders: { $sum: 1 },
+            pending: { $sum: { $cond: [{ $eq: ['$status', 'Pending'] }, 1, 0] } },
+            inProgress: { $sum: { $cond: [{ $eq: ['$status', 'In Progress'] }, 1, 0] } },
+            completed: { $sum: { $cond: [{ $eq: ['$status', 'Completed'] }, 1, 0] } },
+            rejected: {
+              $sum: {
+                $cond: [
+                  { $in: ['$status', ['Specimen Rejected', 'Recollection Requested']] },
+                  1,
+                  0,
+                ],
+              },
+            },
+            critical: {
+              $sum: {
+                $cond: [
+                  { $or: [{ $eq: ['$criticalAlert', true] }, { $eq: ['$priority', 'Emergency'] }] },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
     ]);
 
-    let pendingCount = 0;
-    let inProgressCount = 0;
-    let completedCount = 0;
-    let criticalCount = 0;
-    let rejectedCount = 0;
-
-    for (const order of allForCounts) {
-      if (order.status === 'Pending') pendingCount++;
-      else if (order.status === 'In Progress') inProgressCount++;
-      else if (order.status === 'Completed') completedCount++;
-      else if (order.status === 'Specimen Rejected' || order.status === 'Recollection Requested') rejectedCount++;
-
-      if (order.criticalAlert) criticalCount++;
-    }
+    const agg = aggRows?.[0] || {};
 
     return NextResponse.json(
       {
         success: true,
         count: labOrders.length,
-        totalOrders: allForCounts.length,
+        totalOrders: agg.totalOrders || 0,
         stats: {
-          pending: pendingCount,
-          inProgress: inProgressCount,
-          completed: completedCount,
-          critical: criticalCount,
-          rejected: rejectedCount,
+          pending: agg.pending || 0,
+          inProgress: agg.inProgress || 0,
+          completed: agg.completed || 0,
+          critical: agg.critical || 0,
+          rejected: agg.rejected || 0,
         },
         labOrders,
       },
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab-Orders GET Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error fetching lab orders' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error fetching lab orders');
   }
 }
 
@@ -168,10 +201,6 @@ export async function POST(req) {
       { status: 201, headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab-Orders POST Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error creating lab order' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error creating lab order');
   }
 }

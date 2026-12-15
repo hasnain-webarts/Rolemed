@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import Counter from './Counter.js';
 
 const LabInvoiceTestSchema = new mongoose.Schema(
   {
@@ -151,24 +152,11 @@ const LabInvoiceSchema = new mongoose.Schema(
 );
 
 LabInvoiceSchema.statics.generateNextInvoiceId = async function () {
-  const records = await this.find({ invoiceId: /^LAB-INV-\d+$/ })
-    .select('invoiceId')
-    .lean();
-
-  if (!records || records.length === 0) {
-    return 'LAB-INV-701';
-  }
-
-  let maxNum = 0;
-  for (const r of records) {
-    const match = r.invoiceId.match(/^LAB-INV-(\d+)$/);
-    if (match) {
-      const num = parseInt(match[1], 10);
-      if (num > maxNum) maxNum = num;
-    }
-  }
-
-  return `LAB-INV-${maxNum + 1}`;
+  return await Counter.getNextSequence('labInvoiceId', {
+    prefix: 'LAB-INV-',
+    padLength: 3,
+    seedFloor: 701,
+  });
 };
 
 export default mongoose.models.LabInvoice || mongoose.model('LabInvoice', LabInvoiceSchema);

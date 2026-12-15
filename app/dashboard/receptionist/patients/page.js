@@ -95,8 +95,18 @@ export default function PatientRegistration() {
 
   const [selectedPatient, setSelectedPatient] = useState(null);
   const [dossierPatientId, setDossierPatientId] = useState(null);
+  const [duplicateCandidates, setDuplicateCandidates] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
   const [demoIndex, setDemoIndex] = useState(0);
+
+  useEffect(() => {
+    if (!selectedPatient) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setSelectedPatient(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedPatient]);
 
   useEffect(() => {
     let ignore = false;
@@ -125,11 +135,59 @@ export default function PatientRegistration() {
     };
   }, [searchQuery, refreshKey]);
 
+  // Independent debounced CNIC / Phone duplicate lookup (decoupled from right-hand directory search)
+  useEffect(() => {
+    const cleanPhoneDigits = phone.replace(/\D/g, '');
+    const cleanCnicDigits = cnic.replace(/\D/g, '');
+    const lookupTerm =
+      cleanCnicDigits.length >= 5
+        ? cnic.trim()
+        : cleanPhoneDigits.length >= 7
+          ? cleanPhoneDigits.slice(-7)
+          : '';
+
+    if (!lookupTerm) {
+      return undefined;
+    }
+
+    let ignore = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/patients?search=${encodeURIComponent(lookupTerm)}&limit=10`, {
+          cache: 'no-store',
+        });
+        const data = await res.json();
+        if (!ignore && data.success && Array.isArray(data.patients)) {
+          setDuplicateCandidates(data.patients);
+        }
+      } catch {
+        // Non-blocking lookup
+      }
+    }, 220);
+
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
+  }, [phone, cnic]);
+
   // Real-time matching for CNIC or Phone to auto-suggest existing patients (supports 03xxxxx and 3xxxxx)
   const matchingPatients = useMemo(() => {
     const cleanCnic = cnic.replace(/\D/g, '');
+    const cleanPhoneDigits = phone.replace(/\D/g, '');
+    const hasLookup = cleanCnic.length >= 5 || cleanPhoneDigits.length >= 7;
+    const combinedPool = hasLookup ? [...duplicateCandidates, ...patients] : patients;
+    const uniquePool = [];
+    const seen = new Set();
+    for (const p of combinedPool) {
+      const k = p.patientId || p._id;
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        uniquePool.push(p);
+      }
+    }
 
-    return patients.filter((p) => {
+    return uniquePool.filter((p) => {
       // Don't suggest the patient that is already actively being edited
       if (existingPatientId && (p.patientId === existingPatientId || p._id === existingPatientId)) {
         return false;
@@ -143,7 +201,7 @@ export default function PatientRegistration() {
 
       return phoneMatch || cnicMatch;
     }).slice(0, 3); // top 3 matches
-  }, [phone, cnic, patients, existingPatientId]);
+  }, [phone, cnic, patients, duplicateCandidates, existingPatientId]);
 
   const handleAutofillPatient = (p) => {
     setExistingPatientId(p.patientId || p._id);
@@ -224,9 +282,17 @@ export default function PatientRegistration() {
         cnic: cnic ? cnic.trim() : '',
         email: email ? email.trim() : '',
         address: address ? address.trim() : '',
-        emergencyContact: emergencyContact ? emergencyContact.trim() : '',
-        emergencyPhone: emergencyPhone ? normalizePhoneForStorage(emergencyPhone) : '',
-        allergies: allergies ? allergies.trim() : '',
+        emergencyContact: {
+          name: emergencyContact ? emergencyContact.trim() : '',
+          phone: emergencyPhone ? normalizePhoneForStorage(emergencyPhone) : '',
+          relation: 'Family',
+        },
+        allergies: allergies
+          ? allergies
+              .split(',')
+              .map((a) => a.trim())
+              .filter((a) => a && a.toLowerCase() !== 'none' && a.toLowerCase() !== 'n/a')
+          : [],
       };
 
       let res;
@@ -696,14 +762,23 @@ export default function PatientRegistration() {
 
         {/* Selected Patient Detailed View Modal */}
         {selectedPatient && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-md animate-fade-in">
-            <div className="bg-surface-container-lowest rounded-2xl max-w-2xl w-full clinical-shadow border border-outline-variant/30 overflow-hidden">
-              <div className="px-6 py-4 bg-primary text-on-primary flex justify-between items-center">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="patient-chart-modal-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSelectedPatient(null);
+            }}
+            className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-md animate-fade-in"
+          >
+            <div className="bg-surface-container-lowest rounded-2xl max-w-2xl w-full clinical-shadow border border-outline-variant/30 overflow-hidden flex flex-col max-h-[90vh]">
+              <div className="px-6 py-4 bg-primary text-on-primary flex justify-between items-center shrink-0">
                 <div>
-                  <h3 className="font-bold text-title-sm">Patient Master Chart: {selectedPatient.patientId}</h3>
+                  <h3 id="patient-chart-modal-title" className="font-bold text-title-sm">Patient Master Chart: {selectedPatient.patientId}</h3>
                   <p className="text-xs text-on-primary/80">Electronic Health Record Index</p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setSelectedPatient(null)}
                   className="cursor-pointer hover:bg-white/10 p-1.5 rounded-full transition-colors text-white"
                 >
@@ -782,7 +857,9 @@ export default function PatientRegistration() {
                     <p className="font-bold text-on-surface mt-1">
                       {Array.isArray(selectedPatient.allergies) && selectedPatient.allergies.length > 0
                         ? selectedPatient.allergies.join(', ')
-                        : 'No documented drug or food allergies'}
+                        : typeof selectedPatient.allergies === 'string' && selectedPatient.allergies.trim()
+                          ? selectedPatient.allergies
+                          : 'No documented drug or food allergies'}
                     </p>
                   </div>
                   {selectedPatient.emergencyContact && (

@@ -19,7 +19,7 @@ import Sidebar from "@/components/Lab_Technician_Sidebar";
 import Footer from "@/components/Footer";
 
 export default function LabTechnicianProfile() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const [successMsg, setSuccessMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [loading, setLoading] = useState(true);
@@ -40,14 +40,14 @@ export default function LabTechnicianProfile() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
-  // Load Profile from MongoDB
+  // Load Profile from MongoDB once session hydrates
   useEffect(() => {
+    if (status === "loading") return;
     let ignore = false;
     async function loadProfile() {
       setLoading(true);
       try {
-        const userEmail = session?.user?.email || "lab@rolemed.org";
-        const res = await fetch(`/api/profile?email=${encodeURIComponent(userEmail)}&role=lab-technician`, {
+        const res = await fetch('/api/profile', {
           cache: "no-store",
         });
         const data = await res.json();
@@ -72,7 +72,7 @@ export default function LabTechnicianProfile() {
     return () => {
       ignore = true;
     };
-  }, [session]);
+  }, [status]);
 
   const handleProfileSubmit = async (e) => {
     e.preventDefault();
@@ -214,7 +214,7 @@ export default function LabTechnicianProfile() {
             {/* Left Card: Badge Preview */}
             <div className="lg:col-span-4 bg-surface-container-lowest p-6 rounded-2xl border border-outline-variant/10 shadow-sm flex flex-col items-center text-center space-y-4">
               <div className="w-24 h-24 rounded-full bg-primary/10 text-primary border-4 border-primary/20 flex items-center justify-center font-bold text-2xl font-headline">
-                {name ? name.slice(0, 2).toUpperCase() : "ER"}
+                {name ? name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "LT" : "LT"}
               </div>
 
               <div>

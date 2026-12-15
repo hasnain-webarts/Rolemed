@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
+import { slugifyMetricKey, normalizeCatalogMetrics } from '@/lib/labCatalogUtils';
 
 const CATEGORIES = [
   'All',
@@ -107,7 +108,7 @@ export default function LabTestCatalogPage() {
     setDescription('');
     setIsActive(true);
     setMetrics([
-      { name: 'Primary Finding', key: 'finding', unit: '', referenceRange: 'Normal', fieldType: 'text', isRequired: true },
+      { name: 'Primary Finding', key: 'primaryfinding', unit: '', referenceRange: 'Normal', fieldType: 'text', options: [], optionsText: '', isRequired: true, _preserveKey: false },
     ]);
     setIsModalOpen(true);
   };
@@ -123,9 +124,18 @@ export default function LabTestCatalogPage() {
     setTurnaroundHours(test.turnaroundHours || 4);
     setDescription(test.description || '');
     setIsActive(test.isActive !== false);
-    setMetrics(Array.isArray(test.metrics) && test.metrics.length > 0 ? test.metrics : [
-      { name: 'Primary Finding', key: 'finding', unit: '', referenceRange: 'Normal', fieldType: 'text', isRequired: true }
-    ]);
+    setMetrics(
+      Array.isArray(test.metrics)
+        ? test.metrics.map((m) => ({
+            ...m,
+            fieldType: ['number', 'text', 'select'].includes(m.fieldType) ? m.fieldType : 'number',
+            options: Array.isArray(m.options) ? m.options : [],
+            optionsText: Array.isArray(m.options) ? m.options.join(', ') : '',
+            isRequired: m.isRequired !== false,
+            _preserveKey: Boolean(m.key),
+          }))
+        : []
+    );
     setIsModalOpen(true);
   };
 
@@ -133,17 +143,25 @@ export default function LabTestCatalogPage() {
   const handleAddMetric = () => {
     setMetrics((prev) => [
       ...prev,
-      { name: '', key: '', unit: '', referenceRange: '', fieldType: 'number', isRequired: true },
+      { name: '', key: '', unit: '', referenceRange: '', fieldType: 'number', options: [], optionsText: '', isRequired: true, _preserveKey: false },
     ]);
   };
 
   const handleUpdateMetric = (index, field, value) => {
     setMetrics((prev) => {
       const copy = [...prev];
-      copy[index] = { ...copy[index], [field]: value };
-      if (field === 'name' && !copy[index].key) {
-        copy[index].key = value.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const updatedRow = { ...copy[index], [field]: value };
+      if (field === 'name' && !updatedRow._preserveKey) {
+        updatedRow.key = slugifyMetricKey(value);
+      } else if (field === 'optionsText') {
+        updatedRow.options = String(value || '')
+          .split(',')
+          .map((opt) => opt.trim())
+          .filter(Boolean);
+      } else if (field === 'fieldType' && value === 'select' && !updatedRow.optionsText) {
+        updatedRow.optionsText = Array.isArray(updatedRow.options) ? updatedRow.options.join(', ') : '';
       }
+      copy[index] = updatedRow;
       return copy;
     });
   };
@@ -171,7 +189,7 @@ export default function LabTestCatalogPage() {
         turnaroundHours: Number(turnaroundHours) || 4,
         description: description.trim(),
         isActive,
-        metrics: metrics.filter((m) => Boolean(m.name?.trim())),
+        metrics: normalizeCatalogMetrics(metrics),
       };
 
       const url = editingTest ? `/api/lab/tests/${editingTest._id || editingTest.testCode}` : '/api/lab/tests';
@@ -260,7 +278,16 @@ export default function LabTestCatalogPage() {
     const active = tests.filter((t) => t.isActive !== false).length;
     const categoriesCount = new Set(tests.map((t) => t.category)).size;
     const avgPrice = total > 0 ? Math.round(tests.reduce((s, t) => s + (t.price || 0), 0) / total) : 0;
-    return { total, active, categoriesCount, avgPrice };
+    const turnaroundValues = tests
+      .map((t) => Number(t.turnaroundHours))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    const turnaroundSla =
+      turnaroundValues.length === 0
+        ? '—'
+        : Math.min(...turnaroundValues) === Math.max(...turnaroundValues)
+          ? `${Math.min(...turnaroundValues)} hrs`
+          : `${Math.min(...turnaroundValues)} - ${Math.max(...turnaroundValues)} hrs`;
+    return { total, active, categoriesCount, avgPrice, turnaroundSla };
   }, [tests]);
 
   return (
@@ -371,7 +398,7 @@ export default function LabTestCatalogPage() {
                 <span className="text-xs font-semibold uppercase tracking-wider">Turnaround SLA</span>
                 <Clock className="w-4 h-4 text-blue-500" />
               </div>
-              <p className="text-2xl font-black font-headline text-slate-900">2 - 6 hrs</p>
+              <p className="text-2xl font-black font-headline text-slate-900">{metricsSummary.turnaroundSla}</p>
               <p className="text-[11px] text-slate-400 mt-0.5">Standard clinical report release</p>
             </div>
           </div>
@@ -513,6 +540,7 @@ export default function LabTestCatalogPage() {
             </div>
           </div>
         </div>
+        <Footer />
       </main>
 
       {/* Detail Parameters Drawer / Modal */}
@@ -624,14 +652,19 @@ export default function LabTestCatalogPage() {
               {/* Primary Details Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Test Code *</label>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    Test Code * {editingTest && <span className="text-[10px] font-normal text-slate-400">(locked on edit)</span>}
+                  </label>
                   <input
                     type="text"
                     required
+                    disabled={Boolean(editingTest)}
                     value={testCode}
                     onChange={(e) => setTestCode(e.target.value.toUpperCase())}
                     placeholder="e.g. T-CBC, T-LFT"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono font-bold focus:ring-primary focus:border-primary uppercase"
+                    className={`w-full px-3 py-2 border border-slate-200 rounded-xl font-mono font-bold focus:ring-primary focus:border-primary uppercase ${
+                      editingTest ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-slate-50'
+                    }`}
                   />
                 </div>
 
@@ -732,49 +765,85 @@ export default function LabTestCatalogPage() {
                   </button>
                 </div>
 
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                   {metrics.map((m, idx) => (
                     <div
                       key={idx}
-                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 grid grid-cols-12 gap-2 items-center"
+                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2"
                     >
-                      <div className="col-span-5">
-                        <input
-                          type="text"
-                          required
-                          placeholder="e.g. Hemoglobin (Hb)"
-                          value={m.name}
-                          onChange={(e) => handleUpdateMetric(idx, 'name', e.target.value)}
-                          className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold focus:ring-primary"
-                        />
+                      <div className="grid grid-cols-12 gap-2 items-center">
+                        <div className="col-span-4">
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. Hemoglobin (Hb)"
+                            value={m.name}
+                            onChange={(e) => handleUpdateMetric(idx, 'name', e.target.value)}
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold focus:ring-primary"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <input
+                            type="text"
+                            placeholder="Unit (g/dL)"
+                            value={m.unit}
+                            onChange={(e) => handleUpdateMetric(idx, 'unit', e.target.value)}
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono focus:ring-primary"
+                          />
+                        </div>
+                        <div className="col-span-3">
+                          <input
+                            type="text"
+                            placeholder="Normal range (13.5-17.5)"
+                            value={m.referenceRange}
+                            onChange={(e) => handleUpdateMetric(idx, 'referenceRange', e.target.value)}
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:ring-primary"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <select
+                            value={m.fieldType || 'number'}
+                            onChange={(e) => handleUpdateMetric(idx, 'fieldType', e.target.value)}
+                            aria-label="Parameter field type"
+                            className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:ring-primary"
+                          >
+                            <option value="number">Number</option>
+                            <option value="text">Text</option>
+                            <option value="select">Select</option>
+                          </select>
+                        </div>
+                        <div className="col-span-1 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMetric(idx)}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                            title="Remove Parameter"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="col-span-2">
-                        <input
-                          type="text"
-                          placeholder="Unit (g/dL)"
-                          value={m.unit}
-                          onChange={(e) => handleUpdateMetric(idx, 'unit', e.target.value)}
-                          className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono focus:ring-primary"
-                        />
-                      </div>
-                      <div className="col-span-4">
-                        <input
-                          type="text"
-                          placeholder="Normal range (13.5-17.5)"
-                          value={m.referenceRange}
-                          onChange={(e) => handleUpdateMetric(idx, 'referenceRange', e.target.value)}
-                          className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:ring-primary"
-                        />
-                      </div>
-                      <div className="col-span-1 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMetric(idx)}
-                          className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition"
-                          title="Remove Parameter"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={m.isRequired !== false}
+                            onChange={(e) => handleUpdateMetric(idx, 'isRequired', e.target.checked)}
+                            className="w-3.5 h-3.5 accent-primary rounded cursor-pointer"
+                          />
+                          <span>Required</span>
+                        </label>
+
+                        {m.fieldType === 'select' && (
+                          <input
+                            type="text"
+                            value={m.optionsText ?? (Array.isArray(m.options) ? m.options.join(', ') : '')}
+                            onChange={(e) => handleUpdateMetric(idx, 'optionsText', e.target.value)}
+                            placeholder="Dropdown options (comma-separated, e.g. Negative, Positive)"
+                            className="flex-1 min-w-[200px] px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-[11px] focus:ring-primary"
+                          />
+                        )}
                       </div>
                     </div>
                   ))}

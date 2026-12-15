@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { MdOutlineDashboard } from "react-icons/md";
-import { FlaskConical, FileText, Receipt, Layers, X } from 'lucide-react';
+import { FlaskConical, FileText, Receipt, Layers, X, Menu } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from "next/navigation";
 import { useSession, signOut } from 'next-auth/react';
@@ -11,6 +11,11 @@ function LabTechnicianSidebar({ isOpen, onClose }) {
     const pathname = usePathname();
     const { data: session } = useSession();
     const [billingEnabled, setBillingEnabled] = useState(true);
+    const [internalOpen, setInternalOpen] = useState(false);
+
+    const isControlled = isOpen !== undefined;
+    const effectiveOpen = isControlled ? Boolean(isOpen) : internalOpen;
+    const handleClose = isControlled ? onClose : () => setInternalOpen(false);
 
     useEffect(() => {
         let isMounted = true;
@@ -49,9 +54,21 @@ function LabTechnicianSidebar({ isOpen, onClose }) {
 
     return (
         <>
-            {isOpen && (
+            {!isControlled && !effectiveOpen && (
+                <button
+                    type="button"
+                    onClick={() => setInternalOpen(true)}
+                    aria-label="Open laboratory navigation menu"
+                    className="lg:hidden fixed bottom-5 right-5 z-40 px-3.5 py-2.5 rounded-full bg-primary text-on-primary shadow-lg flex items-center gap-2 text-xs font-bold cursor-pointer hover:opacity-90 transition-all"
+                >
+                    <Menu size={18} />
+                    <span>Menu</span>
+                </button>
+            )}
+
+            {effectiveOpen && (
                 <div 
-                    onClick={onClose} 
+                    onClick={handleClose} 
                     className="fixed inset-0 bg-black/40 backdrop-blur-xs z-40 lg:hidden transition-opacity" 
                 />
             )}
@@ -59,17 +76,18 @@ function LabTechnicianSidebar({ isOpen, onClose }) {
             <aside className={`
                 w-72 bg-surface-container-lowest border-r border-outline-variant/30 shrink-0 flex flex-col h-screen z-50
                 fixed lg:static top-0 left-0 transition-transform duration-300 ease-in-out
-                ${isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
+                ${effectiveOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
             `}>
                 <div className="p-margin border-b border-outline-variant/20 flex items-center justify-between">
                     <div>
                         <h1 className="font-headline-md text-headline-md font-bold text-primary tracking-tight">RB-HMS</h1>
                         <p className="text-[10px] font-label-caps text-outline uppercase mt-1">Laboratory Portal</p>
                     </div>
-                    {onClose && (
+                    {handleClose && (
                         <button 
-                            onClick={onClose}
-                            className="lg:hidden p-1 text-outline hover:text-primary rounded-lg"
+                            type="button"
+                            onClick={handleClose}
+                            className="lg:hidden p-1 text-outline hover:text-primary rounded-lg cursor-pointer"
                         >
                             <X size={20} />
                         </button>
@@ -83,7 +101,7 @@ function LabTechnicianSidebar({ isOpen, onClose }) {
                             <Link
                                 key={link.label}
                                 href={link.link}
-                                onClick={onClose}
+                                onClick={handleClose}
                                 className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
                                     active
                                         ? 'bg-primary-container text-on-primary-container font-semibold clinical-shadow'
@@ -100,11 +118,11 @@ function LabTechnicianSidebar({ isOpen, onClose }) {
                 <div className="p-margin border-t border-outline-variant/20 space-y-3">
                     <Link 
                         href="/dashboard/lab-technician/profile"
-                        onClick={onClose}
+                        onClick={handleClose}
                         className="flex items-center gap-3 p-3 rounded-2xl bg-surface-container-low transition-all hover:bg-surface-container-high cursor-pointer group"
                     >
                         <div className="w-10 h-10 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center font-bold text-sm shrink-0 border-2 border-primary-fixed group-hover:scale-105 transition-transform">
-                            {userName.slice(0, 2).toUpperCase()}
+                            {userName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || 'LT'}
                         </div>
                         <div className="overflow-hidden">
                             <p className="text-body-sm font-bold truncate capitalize group-hover:text-primary transition-colors">{userName}</p>

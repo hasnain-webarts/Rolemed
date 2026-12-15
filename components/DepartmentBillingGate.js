@@ -21,6 +21,7 @@ export default function DepartmentBillingGate({
   fallbackHref = '/dashboard',
   fallbackLabel = 'Return to Workspace',
   walkInTabLabel = '',
+  allowWalkInInMergedMode = false,
   children,
 }) {
   const deptKey = department.toLowerCase();
@@ -129,7 +130,7 @@ export default function DepartmentBillingGate({
   }
 
   if (config.mode === 'merged' && !config.isFinal) {
-    if (walkInTabLabel) {
+    if (walkInTabLabel || allowWalkInInMergedMode) {
       return children;
     }
 

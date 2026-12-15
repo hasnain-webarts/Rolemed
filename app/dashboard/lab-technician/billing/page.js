@@ -43,9 +43,12 @@ import {
   matchesCompletedQueueSearch,
   paginateItems,
   buildPaginationSequence,
+  resolveLabOrderFee,
 } from '@/lib/labCatalogUtils';
+import { printElementInIframe } from '@/lib/printUtils';
 
 const COMPLETED_QUEUE_PAGE_SIZE = 6;
+const LEDGER_PAGE_SIZE = 10;
 
 // Fallback Standard Diagnostic Catalog in PKR
 const FALLBACK_LAB_CATALOG = [
@@ -73,7 +76,7 @@ function buildSelectedTestsForOrders(targetOrders, catalogList) {
       testCode: 'T-REQ',
       testName: ord.testName || 'Diagnostic Investigation',
       category: 'Diagnostic Order',
-      price: 1000,
+      price: resolveLabOrderFee(ord, catalogList),
       linkedOrderId: ord.orderId,
     };
   });
@@ -148,10 +151,12 @@ function LabBillingInner() {
   // Modals
   const [viewingInvoice, setViewingInvoice] = useState(null);
   const [dossierPatientId, setDossierPatientId] = useState(null);
+  const receiptPrintRef = useRef(null);
 
   // Table Filters & Ledger Search
   const [ledgerSearch, setLedgerSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [ledgerPage, setLedgerPage] = useState(1);
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -299,7 +304,7 @@ function LabBillingInner() {
           setNotes(`Settling invoice for ${conPrefix}${orderRefLabel} (Prior Inv: ${existingInv.invoiceId})`);
         } else {
           setNotes(
-            `${conPrefix}Order${ids.length > 1 ? 's' : ''} ${orderRefLabel} - Dr. ${anchor.doctorName || 'Consultant'}`
+            `${conPrefix}Order${ids.length > 1 ? 's' : ''} ${orderRefLabel} - ${formatReferringDoctor(anchor.doctorName)}`
           );
         }
       } else if (queryPatientId) {
@@ -333,8 +338,9 @@ function LabBillingInner() {
   const filteredOrders = useMemo(() => {
     if (!orderSearch.trim()) return newOrdersToBill;
     const q = orderSearch.toLowerCase().trim();
-    // Search across all lab orders to allow detecting if an order is in-progress or completed
+    // Search across active/completed orders while excluding cancelled or rejected specimens
     return labOrders.filter((ord) => {
+      if (ord.status === 'Cancelled' || ord.status === 'Specimen Rejected') return false;
       const orderId = (ord.orderId || '').toLowerCase();
       const pName = (ord.patientName || '').toLowerCase();
       const pId = (ord.patientId || '').toLowerCase();
@@ -369,10 +375,23 @@ function LabBillingInner() {
     });
   }, [catalog, catalogSearch]);
 
+  const clearOrderSelection = () => {
+    setSelectedOrderId('');
+    setSelectedOrderIds([]);
+    setSelectedConsultationId('');
+    setOrderImportWarning(null);
+  };
+
   // Handle Selection of Doctor Order from dropdown (bundles sibling tests from same consultation)
   const handleSelectOrder = (ord) => {
     setOrderSearch('');
     setIsOrderDropdownOpen(false);
+
+    if (ord.status === 'Cancelled' || ord.status === 'Specimen Rejected') {
+      setErrorMsg(`Order ${ord.orderId} is ${ord.status} and cannot be billed.`);
+      setTimeout(() => setErrorMsg(''), 4000);
+      return;
+    }
 
     // Warn if order is already In Progress so findings are completed before final billing
     if (ord.status === 'In Progress') {
@@ -425,7 +444,7 @@ function LabBillingInner() {
 
     const orderRefStr = bundleIds.join(', ') || ord.orderId;
     const conPrefix = ord.consultationId ? `${ord.consultationId} • ` : '';
-    setNotes(`${conPrefix}Doctor Order${bundleIds.length > 1 ? 's' : ''}: ${orderRefStr} (Dr. ${ord.doctorName || 'Consultant'})`);
+    setNotes(`${conPrefix}Doctor Order${bundleIds.length > 1 ? 's' : ''}: ${orderRefStr} (${formatReferringDoctor(ord.doctorName)})`);
 
     if (bundle.length > 1) {
       setSuccessMsg(
@@ -629,7 +648,10 @@ function LabBillingInner() {
       const res = await fetch(`/api/lab/invoices/${inv.invoiceId || inv._id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ collectBalance: true, paymentMethod }),
+        body: JSON.stringify({
+          collectBalance: true,
+          paymentMethod: inv.paymentMethod && inv.paymentMethod !== 'Pending' ? inv.paymentMethod : paymentMethod,
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -706,10 +728,10 @@ function LabBillingInner() {
         group.orders.some((o) => invoiceMatchesOrder(inv, o.orderId))
       );
 
-      const estimatedTotal = group.orders.reduce((sum, o) => {
-        const catMatch = matchDiagnosticTest(o.testName, catalog);
-        return sum + (catMatch?.price ? Number(catMatch.price) : 1000);
-      }, 0);
+      const estimatedTotal = group.orders.reduce(
+        (sum, o) => sum + resolveLabOrderFee(o, catalog),
+        0
+      );
 
       let status = 'Unpaid';
       let balanceDue = estimatedTotal;
@@ -724,10 +746,10 @@ function LabBillingInner() {
             : status === 'Paid'
               ? 0
               : matchingInv.totalAmount;
-        advancePaid = matchingInv.advancePaid || 0;
+        advancePaid = matchingInv.paidAmount ?? matchingInv.advancePaid ?? 0;
         totalAmount = matchingInv.totalAmount || 0;
-      } else if (group.orders.every((o) => o.billingStatus === 'Paid')) {
-        status = 'Paid';
+      } else if (group.orders.every((o) => o.billingStatus === 'Paid' || o.billingStatus === 'Waived')) {
+        status = group.orders.some((o) => o.billingStatus === 'Waived') ? 'Waived' : 'Paid';
         balanceDue = 0;
       } else if (group.orders.some((o) => o.billingStatus === 'Advance Paid')) {
         status = 'Partially Paid';
@@ -756,7 +778,7 @@ function LabBillingInner() {
           return false;
         }
       } else if (completedQueueFilter === 'paid') {
-        if (!(item.status === 'Paid' && item.balanceDue === 0)) {
+        if (!((item.status === 'Paid' || item.status === 'Waived') && item.balanceDue === 0)) {
           return false;
         }
       }
@@ -803,6 +825,16 @@ function LabBillingInner() {
       );
     });
   }, [invoices, statusFilter, ledgerSearch]);
+
+  const ledgerPagination = useMemo(
+    () => paginateItems(filteredInvoices, ledgerPage, LEDGER_PAGE_SIZE),
+    [filteredInvoices, ledgerPage]
+  );
+
+  const ledgerPageNumbers = useMemo(
+    () => buildPaginationSequence(ledgerPagination.currentPage, ledgerPagination.totalPages),
+    [ledgerPagination.currentPage, ledgerPagination.totalPages]
+  );
 
   return (
     <div className="flex bg-background min-h-screen text-on-surface">
@@ -992,7 +1024,13 @@ function LabBillingInner() {
                         : 'text-outline hover:text-on-surface'
                       }`}
                   >
-                    Balance Due ({completedOrdersWithBilling.filter((i) => i.balanceDue > 0).length})
+                    Balance Due (
+                    {
+                      completedOrdersWithBilling.filter(
+                        (i) => i.status === 'Unpaid' || i.status === 'Partially Paid' || i.balanceDue > 0
+                      ).length
+                    }
+                    )
                   </button>
                   <button
                     type="button"
@@ -1005,7 +1043,13 @@ function LabBillingInner() {
                         : 'text-outline hover:text-on-surface'
                       }`}
                   >
-                    Settled / Ready ({completedOrdersWithBilling.filter((i) => i.balanceDue === 0).length})
+                    Settled / Ready (
+                    {
+                      completedOrdersWithBilling.filter(
+                        (i) => (i.status === 'Paid' || i.status === 'Waived') && i.balanceDue === 0
+                      ).length
+                    }
+                    )
                   </button>
                 </div>
               </div>
@@ -1057,9 +1101,11 @@ function LabBillingInner() {
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${status === 'Paid'
                               ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                              : status === 'Partially Paid'
-                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30'
-                                : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                              : status === 'Waived'
+                                ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20'
+                                : status === 'Partially Paid'
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30'
+                                  : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
                             }`}
                         >
                           {status}
@@ -1080,7 +1126,7 @@ function LabBillingInner() {
                         </div>
                         {advancePaid > 0 && (
                           <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
-                            <span className="text-[11px]">Advance Paid:</span>
+                            <span className="text-[11px]">{status === 'Paid' ? 'Amount Paid:' : 'Advance Paid:'}</span>
                             <span className="font-bold">Rs. {advancePaid.toLocaleString()}</span>
                           </div>
                         )}
@@ -1102,7 +1148,7 @@ function LabBillingInner() {
                     <div className="pt-2 border-t border-outline-variant/10 flex items-center justify-between gap-2">
                       {order.patientId === 'WALK-IN' ? (
                         <Link
-                          href="/dashboard/lab-technician/reports"
+                          href={`/dashboard/lab-technician/reports?orderId=${encodeURIComponent(order.orderId || '')}`}
                           className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 text-outline hover:text-on-surface hover:bg-surface-container font-bold text-[11px] transition-all flex items-center gap-1"
                           title="Open Completed Reports certificate to print"
                         >
@@ -1314,7 +1360,7 @@ function LabBillingInner() {
                                 </span>
                               </div>
                               <p className="text-[10px] text-outline truncate mt-0.5">
-                                {ord.testName} • Dr. {ord.doctorName || 'Staff'}
+                                {ord.testName} • {formatReferringDoctor(ord.doctorName)}
                               </p>
                             </div>
                             <span
@@ -1376,6 +1422,7 @@ function LabBillingInner() {
                     onClick={() => {
                       setIsWalkIn(!isWalkIn);
                       setSelectedPatient(null);
+                      clearOrderSelection();
                     }}
                     className="text-xs font-semibold text-primary hover:underline cursor-pointer"
                   >
@@ -1490,7 +1537,10 @@ function LabBillingInner() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => setSelectedPatient(null)}
+                          onClick={() => {
+                            setSelectedPatient(null);
+                            clearOrderSelection();
+                          }}
                           className="cursor-pointer text-xs font-bold text-rose-500 hover:text-rose-600 px-2 py-1"
                         >
                           Change
@@ -1568,7 +1618,10 @@ function LabBillingInner() {
                   {selectedTests.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setSelectedTests([])}
+                      onClick={() => {
+                        setSelectedTests([]);
+                        clearOrderSelection();
+                      }}
                       className="text-xs text-rose-500 hover:underline cursor-pointer"
                     >
                       Clear All
@@ -1729,7 +1782,7 @@ function LabBillingInner() {
                         if (newStatus === 'Paid') {
                           setAdvancePayment(String(netPayablePKR));
                         } else if (newStatus === 'Unpaid') {
-                          setAdvancePayment(newStatus);
+                          setAdvancePayment('0');
                         } else if (newStatus === 'Waived') {
                           setAdvancePayment('0');
                         } else if (newStatus === 'Partially Paid') {
@@ -1765,13 +1818,13 @@ function LabBillingInner() {
                 <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                       <div>
-                        <p className="font-bold text-amber-800 dark:text-amber-200">
+                        <p className="font-bold ">
                           Invoice {existingInvoiceForSelection.invoiceId} Already Exists (
                           {existingInvoiceForSelection.paymentStatus})
                         </p>
-                        <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
+                        <p className="text-[11px] mt-0.5">
                           Total: Rs. {(existingInvoiceForSelection.totalAmount || 0).toLocaleString()} • Balance Due: Rs.{' '}
                           {(existingInvoiceForSelection.balanceDue || 0).toLocaleString()}. Settle or view the existing invoice rather than creating a duplicate.
                         </p>
@@ -1833,7 +1886,7 @@ function LabBillingInner() {
                 ) : (
                   <>
                     <Receipt className="w-4 h-4" />
-                    Finalize &amp; Issue Lab Bill (Total: Rs. {balanceDuePKR.toLocaleString()})
+                    Finalize &amp; Issue Lab Bill (Net Total: Rs. {balanceDuePKR.toLocaleString()})
                   </>
                 )}
               </button>
@@ -1934,18 +1987,24 @@ function LabBillingInner() {
                   <input
                     type="text"
                     value={ledgerSearch}
-                    onChange={(e) => setLedgerSearch(e.target.value)}
+                    onChange={(e) => {
+                      setLedgerSearch(e.target.value);
+                      setLedgerPage(1);
+                    }}
                     placeholder="Search invoices by ID, Patient, Order..."
                     className="pl-8 pr-3 py-1.5 text-xs bg-surface-container/40 border border-outline-variant/30 rounded-xl focus:outline-none focus:ring-1 focus:ring-primary w-60"
                   />
                 </div>
 
                 <div className="flex items-center bg-surface-container/40 p-1 rounded-xl border border-outline-variant/20">
-                  {['all', 'Paid', 'Partially Paid', 'Unpaid'].map((st) => (
+                  {['all', 'Paid', 'Partially Paid', 'Unpaid', 'Waived'].map((st) => (
                     <button
                       key={st}
                       type="button"
-                      onClick={() => setStatusFilter(st)}
+                      onClick={() => {
+                        setStatusFilter(st);
+                        setLedgerPage(1);
+                      }}
                       className={`cursor-pointer px-3 py-1 rounded-lg text-xs font-semibold capitalize transition-all ${statusFilter === st
                           ? 'bg-surface-container-lowest text-primary shadow-xs font-bold'
                           : 'text-outline hover:text-on-surface'
@@ -1969,7 +2028,7 @@ function LabBillingInner() {
                     <th className="p-3">Order Ref</th>
                     <th className="p-3">Tests Billed</th>
                     <th className="p-3 text-right">Net Total</th>
-                    <th className="p-3 text-right">Advance Paid</th>
+                    <th className="p-3 text-right">Amount Paid</th>
                     <th className="p-3 text-right">Balance Due</th>
                     <th className="p-3">Method</th>
                     <th className="p-3 text-center">Status</th>
@@ -1977,7 +2036,7 @@ function LabBillingInner() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-variant/10">
-                  {filteredInvoices.map((inv) => (
+                  {ledgerPagination.pageItems.map((inv) => (
                     <tr key={inv.invoiceId || inv._id} className="hover:bg-surface-container/30 transition-colors">
                       <td className="p-3 font-mono font-bold text-primary">{inv.invoiceId}</td>
                       <td className="p-3 text-outline">{inv.date}</td>
@@ -2020,7 +2079,7 @@ function LabBillingInner() {
                         Rs. {(inv.totalAmount || 0).toLocaleString()}
                       </td>
                       <td className="p-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
-                        Rs. {(inv.advancePaid || inv.paidAmount || 0).toLocaleString()}
+                        Rs. {(inv.paidAmount ?? inv.advancePaid ?? 0).toLocaleString()}
                       </td>
                       <td className="p-3 text-right font-black text-amber-600 dark:text-amber-400">
                         Rs. {(inv.balanceDue || 0).toLocaleString()}
@@ -2030,9 +2089,11 @@ function LabBillingInner() {
                         <span
                           className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${inv.paymentStatus === 'Paid'
                               ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                              : inv.paymentStatus === 'Partially Paid'
-                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                              : inv.paymentStatus === 'Waived'
+                                ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'
+                                : inv.paymentStatus === 'Partially Paid'
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                  : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
                             }`}
                         >
                           {inv.paymentStatus}
@@ -2092,14 +2153,69 @@ function LabBillingInner() {
                 </tbody>
               </table>
             </div>
+
+            {ledgerPagination.totalPages > 1 && (
+              <div className="pt-3 border-t border-outline-variant/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span className="text-xs text-outline font-medium">
+                  Showing {ledgerPagination.startItem}–{ledgerPagination.endItem} of{' '}
+                  {ledgerPagination.totalItems} {ledgerPagination.totalItems === 1 ? 'invoice' : 'invoices'}
+                </span>
+
+                <nav aria-label="Diagnostic billing ledger pagination" className="flex items-center gap-1 flex-wrap">
+                  <button
+                    type="button"
+                    disabled={ledgerPagination.currentPage <= 1}
+                    onClick={() => setLedgerPage(Math.max(1, ledgerPagination.currentPage - 1))}
+                    className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-xs font-semibold text-on-surface hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-1"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+
+                  {ledgerPageNumbers.map((token, idx) =>
+                    token === '...' ? (
+                      <span key={`ledger-ellipsis-${idx}`} className="px-1.5 text-xs text-outline select-none">
+                        ...
+                      </span>
+                    ) : (
+                      <button
+                        key={token}
+                        type="button"
+                        onClick={() => setLedgerPage(token)}
+                        aria-current={token === ledgerPagination.currentPage ? 'page' : undefined}
+                        className={`cursor-pointer min-w-[30px] px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                          token === ledgerPagination.currentPage
+                            ? 'bg-primary text-on-primary shadow-xs'
+                            : 'border border-outline-variant/30 bg-surface-container-lowest text-on-surface hover:bg-surface-container'
+                        }`}
+                      >
+                        {token}
+                      </button>
+                    )
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={ledgerPagination.currentPage >= ledgerPagination.totalPages}
+                    onClick={() =>
+                      setLedgerPage(Math.min(ledgerPagination.totalPages, ledgerPagination.currentPage + 1))
+                    }
+                    className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-xs font-semibold text-on-surface hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-1"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </nav>
+              </div>
+            )}
           </div>
         </div>
 
         {/* View Invoice Modal */}
         {viewingInvoice && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in">
-            <div className="bg-surface-container-lowest border border-outline-variant/20 rounded-2xl w-full max-w-240 shadow-2xl overflow-hidden">
-              <div className="p-4 border-b border-outline-variant/10 flex items-center justify-between bg-surface-container/30">
+            <div className="bg-surface-container-lowest border border-outline-variant/20 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+              <div className="p-4 border-b border-outline-variant/10 flex items-center justify-between bg-surface-container/30 shrink-0">
                 <div className="flex items-center gap-2">
                   <Receipt className="w-4 h-4 text-primary" />
                   <span className="font-bold text-sm">Diagnostic Payment Receipt</span>
@@ -2113,7 +2229,7 @@ function LabBillingInner() {
                 </button>
               </div>
 
-              <div className="p-6 space-y-4 text-xs">
+              <div ref={receiptPrintRef} className="p-6 space-y-4 text-xs overflow-y-auto flex-1">
                 {/* Header Info */}
                 <div className="flex justify-between items-start border-b border-outline-variant/10 pb-3">
                   <div>
@@ -2236,7 +2352,7 @@ function LabBillingInner() {
                   <div className="flex justify-between text-emerald-600 dark:text-emerald-400 text-[11px]">
                     <span>Advance / Amount Paid:</span>
                     <span className="font-bold">
-                      Rs. {(viewingInvoice.advancePaid || viewingInvoice.paidAmount || 0).toLocaleString()}
+                      Rs. {(viewingInvoice.paidAmount ?? viewingInvoice.advancePaid ?? 0).toLocaleString()}
                     </span>
                   </div>
                   <div className="flex justify-between text-amber-600 dark:text-amber-400 text-[11px] font-bold">
@@ -2248,9 +2364,11 @@ function LabBillingInner() {
                     <span
                       className={`font-bold px-2 py-0.5 rounded-full ${viewingInvoice.paymentStatus === 'Paid'
                           ? 'bg-emerald-500/10 text-emerald-600'
-                          : viewingInvoice.paymentStatus === 'Partially Paid'
-                            ? 'bg-amber-500/15 text-amber-600'
-                            : 'bg-rose-500/10 text-rose-600'
+                          : viewingInvoice.paymentStatus === 'Waived'
+                            ? 'bg-indigo-500/10 text-indigo-600'
+                            : viewingInvoice.paymentStatus === 'Partially Paid'
+                              ? 'bg-amber-500/15 text-amber-600'
+                              : 'bg-rose-500/10 text-rose-600'
                         }`}
                     >
                       {viewingInvoice.paymentStatus}
@@ -2261,32 +2379,43 @@ function LabBillingInner() {
                 {viewingInvoice.notes && (
                   <p className="text-[11px] text-outline italic">Notes: {viewingInvoice.notes}</p>
                 )}
+              </div>
 
-                {/* Footer Controls */}
-                <div className="pt-2 flex items-center justify-between border-t border-outline-variant/10">
+              {/* Footer Controls */}
+              <div className="p-4 border-t border-outline-variant/10 bg-surface-container/20 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 print:hidden">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (viewingInvoice.patientId && viewingInvoice.patientId !== 'WALK-IN') {
-                        setDossierPatientId(viewingInvoice.patientId);
-                      } else {
-                        window.print();
-                      }
-                    }}
+                    onClick={() =>
+                      printElementInIframe(
+                        receiptPrintRef.current,
+                        `Lab Receipt - ${viewingInvoice.invoiceId}`
+                      )
+                    }
                     className="cursor-pointer px-4 py-2 border border-outline-variant/30 rounded-xl font-bold hover:bg-surface-container flex items-center gap-1.5"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     Print Receipt
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setViewingInvoice(null)}
-                    className="cursor-pointer px-4 py-2 bg-primary text-on-primary rounded-xl font-bold hover:opacity-90 transition-all"
-                  >
-                    Close
-                  </button>
+                  {viewingInvoice.patientId && viewingInvoice.patientId !== 'WALK-IN' && (
+                    <button
+                      type="button"
+                      onClick={() => setDossierPatientId(viewingInvoice.patientId)}
+                      className="cursor-pointer px-3 py-2 border border-outline-variant/30 rounded-xl font-semibold text-primary hover:bg-surface-container flex items-center gap-1.5"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      Print Lab Report
+                    </button>
+                  )}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setViewingInvoice(null)}
+                  className="cursor-pointer px-4 py-2 bg-primary text-on-primary rounded-xl font-bold hover:opacity-90 transition-all"
+                >
+                  Close
+                </button>
               </div>
             </div>
           </div>
@@ -2326,6 +2455,7 @@ export default function LabBillingPage() {
         portalTitle="Diagnostic Laboratory Final Consolidated Cashier Desk"
         fallbackHref="/dashboard/lab-technician/test-requests"
         fallbackLabel="Go to Test Requests"
+        allowWalkInInMergedMode
       >
         <LabBillingInner />
       </DepartmentBillingGate>

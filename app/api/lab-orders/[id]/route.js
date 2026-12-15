@@ -49,13 +49,21 @@ export async function GET(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API LabOrder [id] GET Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error fetching lab order' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error fetching lab order');
   }
 }
+
+const ALLOWED_PATCH_FIELDS = [
+  'findings',
+  'resultMetrics',
+  'criticalAlert',
+  'specimenType',
+  'specimenCollectedAt',
+  'completedAt',
+  'processedBy',
+  'rejectionReason',
+  'priority',
+];
 
 export async function PATCH(req, { params }) {
   try {
@@ -67,38 +75,70 @@ export async function PATCH(req, { params }) {
     const { id } = await params;
     const body = await req.json();
 
-    const updateData = { ...body };
+    const orderLookup = {
+      $or: [
+        { orderId: id.toUpperCase() },
+        { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null },
+      ],
+    };
 
-    // Handle status transitions
+    const existingQuery = LabOrder.findOne(orderLookup);
+    const existingOrder = existingQuery?.lean ? await existingQuery.lean() : await existingQuery;
+
+    if (!existingOrder) {
+      return NextResponse.json(
+        { success: false, error: 'Lab order record not found' },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    // Build $set strictly from allowlisted mutable clinical/processing fields
+    const updateData = {};
+    for (const field of ALLOWED_PATCH_FIELDS) {
+      if (body[field] !== undefined) {
+        updateData[field] = body[field];
+      }
+    }
+
+    // Apply explicit status transitions before falling back to findings/resultMetrics completion
     if (body.status === 'In Progress') {
+      updateData.status = 'In Progress';
       if (!updateData.specimenCollectedAt) {
-        updateData.specimenCollectedAt = new Date();
-      }
-    } else if (body.status === 'Completed' || body.findings || body.resultMetrics) {
-      updateData.status = 'Completed';
-      if (!updateData.completedAt) {
-        updateData.completedAt = new Date();
-      }
-      if (!updateData.processedBy) {
-        updateData.processedBy = user?.name ? `${user.name}, Lab Technologist` : (body.processedBy || 'Laboratory Technologist');
+        updateData.specimenCollectedAt = existingOrder.specimenCollectedAt || new Date();
       }
     } else if (body.status === 'Specimen Rejected') {
       updateData.status = 'Specimen Rejected';
       updateData.rejectedAt = new Date();
       updateData.rejectedBy = user?.name ? `${user.name}, Lab Technologist` : (body.rejectedBy || 'Laboratory Technologist');
-      updateData.rejectionReason = body.rejectionReason || body.notes || 'Specimen compromised (hemolyzed, clotted, or insufficient volume)';
+      updateData.rejectionReason =
+        body.rejectionReason ||
+        body.notes ||
+        'Specimen compromised (hemolyzed, clotted, or insufficient volume)';
     } else if (body.status === 'Recollection Requested') {
       updateData.status = 'Recollection Requested';
-      updateData.rejectionReason = body.rejectionReason || 'Recollection requested by clinical laboratory';
+      updateData.rejectionReason =
+        body.rejectionReason || 'Recollection requested by clinical laboratory';
+    } else if (body.status === 'Cancelled') {
+      updateData.status = 'Cancelled';
+    } else if (
+      body.status === 'Completed' ||
+      (body.status === undefined && (body.findings !== undefined || body.resultMetrics !== undefined))
+    ) {
+      updateData.status = 'Completed';
+      if (!updateData.completedAt) {
+        updateData.completedAt = existingOrder.completedAt || new Date();
+      }
+      if (!updateData.processedBy && !existingOrder.processedBy) {
+        updateData.processedBy = user?.name
+          ? `${user.name}, Lab Technologist`
+          : body.processedBy || 'Laboratory Technologist';
+      }
+    } else if (body.status !== undefined) {
+      updateData.status = body.status;
     }
 
     const labOrder = await LabOrder.findOneAndUpdate(
-      {
-        $or: [
-          { orderId: id.toUpperCase() },
-          { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null },
-        ],
-      },
+      { _id: existingOrder._id },
       { $set: updateData },
       { new: true, runValidators: true }
     );
@@ -112,8 +152,14 @@ export async function PATCH(req, { params }) {
 
     // STRICT FINANCIAL VERIFICATION GATE FOR LAB REPORT RELEASE
     // Reports are released if the invoice/order is Paid or Waived (across LabInvoice or HospitalInvoice).
-    // If Unpaid or Partially Paid, a payment reminder with accurate balanceDue / catalog total is dispatched.
-    if (labOrder.status === 'Completed') {
+    // Only dispatch automatically when transitioning into Completed (or when resendNotification is explicitly requested).
+    const transitionedToCompleted =
+      existingOrder.status !== 'Completed' && labOrder.status === 'Completed';
+    const shouldDispatchNotification =
+      transitionedToCompleted ||
+      (labOrder.status === 'Completed' && body.resendNotification === true);
+
+    if (shouldDispatchNotification) {
       (async () => {
         try {
           const [invoice, hospitalInvoice, patient, catalogTests, siblingUnbilledOrders] = await Promise.all([
@@ -208,11 +254,7 @@ export async function PATCH(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API LabOrder [id] PATCH Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error updating lab order' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error updating lab order');
   }
 }
 
@@ -246,10 +288,6 @@ export async function DELETE(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API LabOrder [id] DELETE Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error deleting lab order' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error deleting lab order');
   }
 }

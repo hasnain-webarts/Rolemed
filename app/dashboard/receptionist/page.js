@@ -10,6 +10,7 @@ import Link from 'next/link';
 export default function ReceptionistDashboard() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
   // Live state
   const [queue, setQueue] = useState([]);
@@ -20,8 +21,9 @@ export default function ReceptionistDashboard() {
     completedAppointments: 0,
     waitingCount: 0,
     occupiedBeds: 0,
+    totalBeds: 0,
     icuBeds: 0,
-    doctorCount: 4,
+    doctorCount: 0,
   });
 
   const [refreshKey, setRefreshKey] = useState(0);
@@ -29,18 +31,25 @@ export default function ReceptionistDashboard() {
   useEffect(() => {
     let ignore = false;
     async function loadDashboardData() {
+      setErrorMsg('');
       try {
         const [queueRes, patRes, aptRes, admRes] = await Promise.all([
-          fetch('/api/queue'),
-          fetch('/api/patients?limit=5'),
-          fetch('/api/appointments?tab=today'),
-          fetch('/api/admissions?status=Admitted'),
+          fetch('/api/queue', { cache: 'no-store' }),
+          fetch('/api/patients?limit=5', { cache: 'no-store' }),
+          fetch('/api/appointments?tab=today', { cache: 'no-store' }),
+          fetch('/api/admissions?status=Admitted', { cache: 'no-store' }),
         ]);
 
-        const queueData = await queueRes.json();
-        const patData = await patRes.json();
-        const aptData = await aptRes.json();
-        const admData = await admRes.json();
+        if (!queueRes.ok || !patRes.ok || !aptRes.ok || !admRes.ok) {
+          throw new Error('One or more reception dashboard feeds failed to load.');
+        }
+
+        const [queueData, patData, aptData, admData] = await Promise.all([
+          queueRes.json(),
+          patRes.json(),
+          aptRes.json(),
+          admRes.json(),
+        ]);
 
         if (!ignore) {
           let activeQueueList = [];
@@ -67,6 +76,7 @@ export default function ReceptionistDashboard() {
           const completedCount = todayApts.filter(a => a.status === 'Completed').length;
 
           const activeAdmissions = admData.success ? admData.admissions || [] : [];
+          const registeredBeds = admData.success && Array.isArray(admData.beds) ? admData.beds : [];
           const icuCount = activeAdmissions.filter(a => (a.ward || '').toUpperCase().includes('ICU')).length;
 
           setStats({
@@ -75,12 +85,16 @@ export default function ReceptionistDashboard() {
             completedAppointments: completedCount,
             waitingCount: activeQueueList.length,
             occupiedBeds: activeAdmissions.length,
+            totalBeds: registeredBeds.length,
             icuBeds: icuCount,
-            doctorCount: docsList.length || 4,
+            doctorCount: docsList.filter(d => d.status !== 'Offline').length,
           });
         }
       } catch (err) {
         console.error('Error fetching receptionist dashboard data:', err);
+        if (!ignore) {
+          setErrorMsg(err.message || 'Failed to load live reception metrics.');
+        }
       } finally {
         if (!ignore) {
           setLoading(false);
@@ -110,6 +124,11 @@ export default function ReceptionistDashboard() {
 
         {/* KPI Grid */}
         <KpiGrid stats={stats} loading={loading} />
+        {errorMsg && (
+          <div className="mb-md p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs font-semibold">
+            {errorMsg}
+          </div>
+        )}
 
         <div className="grid grid-cols-12 gap-gutter mb-lg">
           {/* Active Queue Status */}
@@ -184,7 +203,7 @@ function KpiGrid({ stats, loading }) {
     },
     {
       title: 'Ward Bed Occupancy',
-      value: loading ? '...' : `${stats.occupiedBeds} / 20`,
+      value: loading ? '...' : `${stats.occupiedBeds} / ${stats.totalBeds || 0}`,
       subtitle: `${stats.icuBeds} critical care bed(s) in use`,
       icon: <Bed />,
       iconBg: 'bg-tertiary-fixed',

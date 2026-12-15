@@ -5,6 +5,7 @@ import Patient from '@/models/Patient';
 import Admission from '@/models/Admission';
 import Appointment from '@/models/Appointment';
 import Prescription from '@/models/Prescription';
+import PharmacyInvoice from '@/models/PharmacyInvoice';
 import LabOrder from '@/models/LabOrder';
 import LabInvoice from '@/models/LabInvoice';
 import DiagnosticTest from '@/models/DiagnosticTest';
@@ -85,13 +86,24 @@ export async function GET(req) {
       }
     });
 
+    const paidPharmacyRxIds = new Set();
+    if (typeof PharmacyInvoice?.find === 'function') {
+      const phQuery = PharmacyInvoice.find({ paymentStatus: 'Paid' });
+      const paidPharmacyInvoices =
+        typeof phQuery?.select === 'function' ? await phQuery.select('prescriptionId').lean() : [];
+      (paidPharmacyInvoices || []).forEach((inv) => {
+        if (inv.prescriptionId) paidPharmacyRxIds.add(String(inv.prescriptionId));
+      });
+    }
+
     const catalogTests = await DiagnosticTest.find({}).select('testCode testName price').lean();
 
     // Helper to calculate admission stay charge
     const calculateAdmissionCharge = (adm) => {
       if (!adm) return null;
       const admissionTime = new Date(adm.admissionDate).getTime();
-      const diffMs = Math.max(0, Date.now() - admissionTime);
+      const endTime = adm.dischargeDate ? new Date(adm.dischargeDate).getTime() : Date.now();
+      const diffMs = Math.max(0, endTime - admissionTime);
       const stayDays = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
 
       let dailyRate = settings.pricingRules?.dailyBedRateGeneralWard || 1500;
@@ -118,7 +130,9 @@ export async function GET(req) {
     if (!patientQuery) {
       // 1. Gather all candidates across departments
       const [allAdmissions, allAppointments, allPrescriptions, allLabOrders] = await Promise.all([
-        canBillReception ? Admission.find({ status: 'Admitted' }).lean() : Promise.resolve([]),
+        canBillReception
+          ? Admission.find({ status: { $in: ['Admitted', 'Discharged'] } }).lean()
+          : Promise.resolve([]),
         canBillReception
           ? Appointment.find({
             status: { $in: ['Scheduled', 'Confirmed', 'In Consultation', 'Completed'] },
@@ -141,9 +155,16 @@ export async function GET(req) {
       const filteredAppointments = allAppointments.filter(
         (apt) => !billedRefIds.has(apt.appointmentId || apt._id.toString())
       );
-      const filteredPrescriptions = allPrescriptions.filter(
-        (rx) => !billedRefIds.has(rx.consultationId || rx._id.toString())
-      );
+      const filteredPrescriptions = allPrescriptions.filter((rx) => {
+        const rxIdStr = rx._id ? rx._id.toString() : '';
+        const rxCode = rx.prescriptionId ? String(rx.prescriptionId) : '';
+        const conId = rx.consultationId ? String(rx.consultationId) : '';
+        return (
+          !(rxIdStr && (billedRefIds.has(rxIdStr) || paidPharmacyRxIds.has(rxIdStr))) &&
+          !(rxCode && (billedRefIds.has(rxCode) || paidPharmacyRxIds.has(rxCode))) &&
+          !(conId && (billedRefIds.has(conId) || paidPharmacyRxIds.has(conId)))
+        );
+      });
       const filteredLabOrders = allLabOrders.filter(
         (order) => !paidLabOrderIds.has(order.orderId) && !billedRefIds.has(order.orderId)
       );
@@ -151,8 +172,10 @@ export async function GET(req) {
       // Collect patient IDs
       const patientIdMap = new Map();
 
-      // Inpatients
-      allAdmissions.forEach((adm) => {
+      // Inpatients (skip already-billed bed stays)
+      allAdmissions
+        .filter((adm) => !billedRefIds.has(adm.admissionId))
+        .forEach((adm) => {
         if (!adm.patientId) return;
         const pid = adm.patientId.toUpperCase();
         if (!patientIdMap.has(pid)) {
@@ -314,12 +337,13 @@ export async function GET(req) {
     // 1. Inpatient Bed Stay
     let admissionCharge = null;
     if (canBillReception) {
-      const activeAdmission = await Admission.findOne({
+      const admQuery = {
         patientId: pid,
-        status: 'Admitted',
-      }).lean();
-      if (activeAdmission) {
-        admissionCharge = calculateAdmissionCharge(activeAdmission);
+        status: { $in: ['Admitted', 'Discharged'] },
+      };
+      const candidateAdmission = await Admission.findOne(admQuery).lean();
+      if (candidateAdmission && !billedRefIds.has(candidateAdmission.admissionId)) {
+        admissionCharge = calculateAdmissionCharge(candidateAdmission);
       }
     }
 
@@ -356,7 +380,16 @@ export async function GET(req) {
       }).lean();
 
       pendingPrescriptions = prescriptions
-        .filter((rx) => !billedRefIds.has(rx.consultationId || rx._id.toString()))
+        .filter((rx) => {
+          const rxIdStr = rx._id ? rx._id.toString() : '';
+          const rxCode = rx.prescriptionId ? String(rx.prescriptionId) : '';
+          const conId = rx.consultationId ? String(rx.consultationId) : '';
+          return (
+            !(rxIdStr && (billedRefIds.has(rxIdStr) || paidPharmacyRxIds.has(rxIdStr))) &&
+            !(rxCode && (billedRefIds.has(rxCode) || paidPharmacyRxIds.has(rxCode))) &&
+            !(conId && (billedRefIds.has(conId) || paidPharmacyRxIds.has(conId)))
+          );
+        })
         .map((rx) => {
           const total = Number(rx.totalAmount) || (rx.drugs || []).reduce(
             (acc, d) => acc + (Number(d.totalPrice) || (Number(d.unitPrice || 0) * Number(d.qtyNeeded || 1))),

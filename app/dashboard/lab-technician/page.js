@@ -3,15 +3,12 @@
 import { useState, useEffect } from 'react';
 import {
   FlaskConical,
-  FileText,
-  Receipt,
   AlertTriangle,
   ArrowRight,
   Play,
   CheckCircle2,
   Clock,
   Activity,
-  DollarSign,
   RefreshCw,
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
@@ -22,6 +19,7 @@ import { formatReferringDoctor } from '@/lib/labCatalogUtils';
 export default function LabTechnicianDashboard() {
   const [requests, setRequests] = useState([]);
   const [recentReports, setRecentReports] = useState([]);
+  const [billingEnabled, setBillingEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -38,71 +36,73 @@ export default function LabTechnicianDashboard() {
     async function loadLabOverview() {
       setLoading(true);
       try {
-        const [ordersRes, invoicesRes] = await Promise.all([
-          fetch('/api/lab-orders?limit=100', { cache: 'no-store' }),
-          fetch('/api/lab/invoices?limit=100', { cache: 'no-store' }),
+        const [pendingRes, inProgressRes, completedRes, invoicesRes, rulesRes] = await Promise.all([
+          fetch('/api/lab-orders?status=Pending&limit=10', { cache: 'no-store' }),
+          fetch('/api/lab-orders?status=In%20Progress&limit=10', { cache: 'no-store' }),
+          fetch('/api/lab-orders?status=Completed&limit=4', { cache: 'no-store' }),
+          fetch('/api/lab/invoices?limit=1', { cache: 'no-store' }),
+          fetch('/api/admin/billing-rules', { cache: 'no-store' }).catch(() => null),
         ]);
 
-        const [ordersData, invoicesData] = await Promise.all([
-          ordersRes.json(),
+        const [pendingData, inProgressData, completedData, invoicesData, rulesData] = await Promise.all([
+          pendingRes.json(),
+          inProgressRes.json(),
+          completedRes.json(),
           invoicesRes.json(),
+          rulesRes ? rulesRes.json().catch(() => null) : null,
         ]);
 
         if (!ignore) {
-          let pendingCount = 0;
-          let inProgCount = 0;
-          let compCount = 0;
-          let critCount = 0;
-
-          if (ordersData.success) {
-            const list = ordersData.labOrders || [];
-
-            for (const item of list) {
-              if (item.status === 'Pending') pendingCount++;
-              else if (item.status === 'In Progress') inProgCount++;
-              else if (item.status === 'Completed') compCount++;
-
-              if (item.criticalAlert || item.priority === 'Emergency') critCount++;
-            }
-
-            const pendingItems = list.filter((l) => l.status === 'Pending' || l.status === 'In Progress');
-            const completedItems = list.filter((l) => l.status === 'Completed');
-
-            setRequests(
-              pendingItems.slice(0, 5).map((p) => ({
-                id: p.orderId,
-                patient: p.patientName,
-                doctor: p.doctorName || 'Attending Physician',
-                test: p.testName,
-                time: p.date,
-                status: p.status,
-                priority: p.priority,
-                critical: p.criticalAlert,
-              }))
-            );
-
-            setRecentReports(
-              completedItems.slice(0, 4).map((c) => ({
-                id: c.orderId,
-                patient: c.patientName,
-                doctor: c.doctorName || 'Attending Physician',
-                test: c.testName,
-                date: c.date,
-                status: 'Released to EMR',
-              }))
-            );
+          if (rulesData?.success && rulesData.settings) {
+            const cfg = rulesData.settings.departmentBillingConfig?.laboratory;
+            const canBill = cfg
+              ? Boolean(cfg.enabled && (cfg.mode === 'separate' || cfg.isFinal))
+              : Boolean(rulesData.settings.enabledBillingDepartments?.laboratory);
+            setBillingEnabled(canBill);
           }
 
-          let totalRev = 0;
-          if (invoicesData.success && invoicesData.summary) {
-            totalRev = invoicesData.summary.totalRevenue || 0;
-          }
+          const pendingItems = [
+            ...(pendingData?.success ? pendingData.labOrders || [] : []),
+            ...(inProgressData?.success ? inProgressData.labOrders || [] : []),
+          ].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+
+          const completedItems = completedData?.success ? completedData.labOrders || [] : [];
+
+          setRequests(
+            pendingItems.slice(0, 5).map((p) => ({
+              id: p.orderId,
+              patient: p.patientName,
+              doctor: p.doctorName || 'Attending Physician',
+              test: p.testName,
+              time: p.date,
+              status: p.status,
+              priority: p.priority,
+              critical: p.criticalAlert,
+            }))
+          );
+
+          setRecentReports(
+            completedItems.slice(0, 4).map((c) => ({
+              id: c.orderId,
+              patient: c.patientName,
+              doctor: c.doctorName || 'Attending Physician',
+              test: c.testName,
+              date: c.date,
+              status: 'Released to EMR',
+            }))
+          );
+
+          const serverStats = pendingData?.stats || inProgressData?.stats || completedData?.stats || {};
+          const totalRev =
+            invoicesData?.success && invoicesData.summary ? invoicesData.summary.totalRevenue || 0 : 0;
 
           setStats({
-            pending: ordersData.stats?.pending ?? pendingCount,
-            inProgress: ordersData.stats?.inProgress ?? inProgCount,
-            completed: ordersData.stats?.completed ?? compCount,
-            critical: ordersData.stats?.critical ?? critCount,
+            pending: serverStats.pending ?? (pendingData?.labOrders?.length || 0),
+            inProgress: serverStats.inProgress ?? (inProgressData?.labOrders?.length || 0),
+            completed: serverStats.completed ?? completedItems.length,
+            critical:
+              serverStats.critical ??
+              pendingItems.filter((item) => item.criticalAlert || item.priority === 'Emergency').length,
             revenuePKR: totalRev,
           });
         }
@@ -143,7 +143,18 @@ export default function LabTechnicianDashboard() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
+              {stats.critical > 0 && (
+                <Link
+                  href="/dashboard/lab-technician/test-requests?tab=Critical"
+                  className="cursor-pointer px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center gap-1.5 hover:bg-rose-500/15 transition-all"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>
+                    {stats.critical} Critical Alert{stats.critical === 1 ? '' : 's'}
+                  </span>
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={() => setRefreshKey((k) => k + 1)}
@@ -266,7 +277,7 @@ export default function LabTechnicianDashboard() {
                           {item.priority}
                         </span>
                         <Link
-                          href="/dashboard/lab-technician/test-requests"
+                          href={`/dashboard/lab-technician/test-requests?search=${encodeURIComponent(item.id)}`}
                           className="cursor-pointer text-xs font-bold bg-primary text-on-primary px-3 py-1.5 rounded-xl flex items-center gap-1.5 hover:opacity-90 transition-all shadow-xs"
                         >
                           <Play className="w-3 h-3" /> Process
@@ -298,15 +309,17 @@ export default function LabTechnicianDashboard() {
                     </span>
                   </Link>
 
-                  <Link
-                    href="/dashboard/lab-technician/billing"
-                    className="block p-3.5 rounded-xl bg-surface-container/50 hover:bg-surface-container text-on-surface border border-outline-variant/20 transition-all"
-                  >
-                    <span className="block text-xs font-bold text-primary">Diagnostic Invoices (PKR)</span>
-                    <span className="block text-[11px] text-outline mt-0.5">
-                      Issue billings &amp; import doctor orders
-                    </span>
-                  </Link>
+                  {billingEnabled && (
+                    <Link
+                      href="/dashboard/lab-technician/billing"
+                      className="block p-3.5 rounded-xl bg-surface-container/50 hover:bg-surface-container text-on-surface border border-outline-variant/20 transition-all"
+                    >
+                      <span className="block text-xs font-bold text-primary">Diagnostic Invoices (PKR)</span>
+                      <span className="block text-[11px] text-outline mt-0.5">
+                        Issue billings &amp; import doctor orders
+                      </span>
+                    </Link>
+                  )}
 
                   <Link
                     href="/dashboard/lab-technician/reports"
@@ -325,10 +338,11 @@ export default function LabTechnicianDashboard() {
                 <h2 className="text-base font-bold font-headline">Recent Released Reports</h2>
                 <div className="space-y-3">
                   {recentReports.length > 0 ? (
-                    recentReports.map((rep, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-start gap-3 pb-3 border-b border-outline-variant/10 last:border-0 last:pb-0 text-xs"
+                    recentReports.map((rep) => (
+                      <Link
+                        key={rep.id}
+                        href={`/dashboard/lab-technician/reports?orderId=${encodeURIComponent(rep.id)}`}
+                        className="flex items-start gap-3 pb-3 border-b border-outline-variant/10 last:border-0 last:pb-0 text-xs hover:bg-surface-container/40 rounded-lg p-1.5 -mx-1.5 transition-colors"
                       >
                         <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 shrink-0 mt-0.5">
                           <CheckCircle2 className="w-4 h-4" />
@@ -342,10 +356,10 @@ export default function LabTechnicianDashboard() {
                             {rep.test} • <span className="font-mono text-primary font-bold">{rep.id}</span>
                           </p>
                         </div>
-                      </div>
+                      </Link>
                     ))
                   ) : (
-                    <p className="text-xs text-outline italic py-4 text-center">No reports released today.</p>
+                    <p className="text-xs text-outline italic py-4 text-center">No completed reports released yet.</p>
                   )}
                 </div>
               </div>

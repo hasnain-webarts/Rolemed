@@ -118,9 +118,10 @@ export async function POST(req) {
       assignedBed,
     } = body;
 
-    if (!name || age === undefined || !gender || !phone) {
+    const parsedAge = parseInt(age, 10);
+    if (!name || !Number.isFinite(parsedAge) || parsedAge < 0 || !gender || !phone) {
       return NextResponse.json(
-        { success: false, error: 'Name, age, gender, and phone number are required' },
+        { success: false, error: 'Name, valid age, gender, and phone number are required' },
         { status: 400 }
       );
     }
@@ -139,25 +140,35 @@ export async function POST(req) {
         .filter(a => a && a.toLowerCase() !== 'none' && a.toLowerCase() !== 'n/a');
     }
 
+    const normalizedEmergencyContact =
+      emergencyContact && typeof emergencyContact === 'object'
+        ? {
+            name: String(emergencyContact.name || '').trim(),
+            phone: normalizePhoneForStorage(emergencyContact.phone || emergencyPhone || ''),
+            relation: String(emergencyContact.relation || emergencyRelation || 'Family').trim() || 'Family',
+          }
+        : {
+            name: String(emergencyContact || '').trim(),
+            phone: normalizePhoneForStorage(emergencyPhone || ''),
+            relation: String(emergencyRelation || 'Family').trim() || 'Family',
+          };
+
     const patient = await Patient.create({
       patientId: assignedId,
       name: name.trim(),
-      age: parseInt(age, 10),
+      age: parsedAge,
       gender,
       phone: normalizePhoneForStorage(phone),
       cnic: cnic ? String(cnic).trim() : '',
       email: email ? email.trim().toLowerCase() : '',
       bloodGroup: bloodGroup || 'Unknown',
       address: address ? address.trim() : '',
-      emergencyContact: {
-        name: emergencyContact || '',
-        phone: normalizePhoneForStorage(emergencyPhone),
-        relation: emergencyRelation || 'Family',
-      },
+      emergencyContact: normalizedEmergencyContact,
       allergies: formattedAllergies,
       medicalHistory: Array.isArray(medicalHistory) ? medicalHistory : [],
       status: status || 'Outpatient',
       assignedBed: assignedBed || '',
+      registeredBy: auth.user?.id || undefined,
     });
 
     // Dispatch Patient Registration Welcome Notification (Email + WhatsApp + In-App)
@@ -188,10 +199,6 @@ export async function POST(req) {
       { status: 201 }
     );
   } catch (error) {
-    console.error('[API Patients POST Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to register patient profile' },
-      { status: 500 }
-    );
+    return handleApiError(error, 'Failed to register patient profile');
   }
 }

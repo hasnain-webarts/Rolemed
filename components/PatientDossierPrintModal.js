@@ -480,7 +480,7 @@ export default function PatientDossierPrintModal({
                     </div>
                   </div>
 
-                  {p.allergies && (
+                  {(Array.isArray(p.allergies) ? p.allergies.length > 0 : Boolean(String(p.allergies || '').trim())) && (
                     <div className="mt-3 pt-2 border-t border-slate-200 text-xs flex items-center gap-2">
                       <span className="font-bold text-rose-600">Allergies / Adverse Reactions:</span>
                       <span className="font-medium text-slate-700">

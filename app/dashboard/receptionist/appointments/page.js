@@ -37,7 +37,7 @@ function checkDoctorAvailability(doctor, dateStr) {
   // 2. Check weekly consulting schedule
   if (doctor.weeklySchedule && Array.isArray(doctor.weeklySchedule) && doctor.weeklySchedule.length > 0) {
     const dateObj = new Date(`${dateStr}T12:00:00Z`);
-    const dayOfWeek = dateObj.toLocaleDateString('en-US', { weekday: 'long' });
+    const dayOfWeek = dateObj.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
     const daySlot = doctor.weeklySchedule.find(
       (s) => s.day && s.day.toLowerCase() === dayOfWeek.toLowerCase()
     );
@@ -75,7 +75,6 @@ function AppointmentsContent() {
   const [selectedPatientId, setSelectedPatientId] = useState(urlPatientId);
   const [selectedDoctor, setSelectedDoctor] = useState('');
   const [appointmentDate, setAppointmentDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [appointmentTime, setAppointmentTime] = useState('09:00 AM');
   const [appointmentReason, setAppointmentReason] = useState('');
   const [bookingLoading, setBookingLoading] = useState(false);
 
@@ -84,6 +83,7 @@ function AppointmentsContent() {
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('');
   const [rescheduleLoading, setRescheduleLoading] = useState(false);
+  const [rescheduleError, setRescheduleError] = useState('');
 
   // Destructive Confirmation Modal State (RM-FE-UX-001)
   const [confirmModalConfig, setConfirmModalConfig] = useState(null);
@@ -125,7 +125,24 @@ function AppointmentsContent() {
             setAppointments(aptData.appointments);
           }
           if (patData.success && patData.patients) {
-            setPatients(patData.patients);
+            let loadedPatients = patData.patients;
+            if (
+              urlPatientId &&
+              !loadedPatients.some(
+                (p) => (p.patientId || '').toUpperCase() === urlPatientId.toUpperCase()
+              )
+            ) {
+              const singleRes = await fetch(`/api/patients/${encodeURIComponent(urlPatientId)}`, {
+                cache: 'no-store',
+              }).catch(() => null);
+              const singleData = singleRes && singleRes.ok ? await singleRes.json().catch(() => null) : null;
+              if (singleData?.success && singleData.patient) {
+                loadedPatients = [singleData.patient, ...loadedPatients];
+              }
+            }
+            if (!ignore) {
+              setPatients(loadedPatients);
+            }
           }
           const doctorList = docData.doctors || docData.staff || [];
           if (docData.success && doctorList.length > 0) {
@@ -167,7 +184,7 @@ function AppointmentsContent() {
     return () => {
       ignore = true;
     };
-  }, [refreshKey, urlDoctor]);
+  }, [refreshKey, urlDoctor, urlPatientId]);
 
   // Find active doctor object for availability calculation
   const currentDoctorObj = doctors.find((d) => {
@@ -247,6 +264,7 @@ function AppointmentsContent() {
   };
 
   const handleCheckIn = async (appointmentId) => {
+    setErrorMsg('');
     try {
       const res = await fetch(`/api/appointments/${appointmentId}`, {
         method: 'PATCH',
@@ -254,10 +272,12 @@ function AppointmentsContent() {
         body: JSON.stringify({ status: 'Checked In' }),
       });
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         setSuccessMsg(`Patient checked in! Moved to live doctor queue.`);
         setRefreshKey((k) => k + 1);
         setTimeout(() => setSuccessMsg(''), 3000);
+      } else {
+        setErrorMsg(data.error || 'Failed to update patient check-in status');
       }
     } catch (err) {
       setErrorMsg('Failed to update patient check-in status');
@@ -278,15 +298,17 @@ function AppointmentsContent() {
             method: 'DELETE',
           });
           const data = await res.json();
-          if (data.success) {
+          if (res.ok && data.success) {
             setSuccessMsg('Appointment cancelled successfully.');
             setConfirmModalConfig(null);
             setRefreshKey((k) => k + 1);
             setTimeout(() => setSuccessMsg(''), 3000);
           } else {
+            setConfirmModalConfig(null);
             setErrorMsg(data.error || 'Failed to cancel appointment');
           }
         } catch (err) {
+          setConfirmModalConfig(null);
           setErrorMsg('Failed to cancel appointment');
         } finally {
           setConfirmActionLoading(false);
@@ -311,15 +333,17 @@ function AppointmentsContent() {
             body: JSON.stringify({ status: 'No-Show' }),
           });
           const data = await res.json();
-          if (data.success) {
+          if (res.ok && data.success) {
             setSuccessMsg('Appointment marked as No-Show.');
             setConfirmModalConfig(null);
             setRefreshKey((k) => k + 1);
             setTimeout(() => setSuccessMsg(''), 3000);
           } else {
+            setConfirmModalConfig(null);
             setErrorMsg(data.error || 'Failed to update status');
           }
         } catch (err) {
+          setConfirmModalConfig(null);
           setErrorMsg('Failed to update appointment status to No-Show');
         } finally {
           setConfirmActionLoading(false);
@@ -330,10 +354,14 @@ function AppointmentsContent() {
 
   const handleRescheduleSubmit = async (e) => {
     e.preventDefault();
-    if (!editDate || !editTime || !editingAppointment) return;
+    setRescheduleError('');
+    if (!editDate || !editTime || !editingAppointment) {
+      setRescheduleError('Please select a valid date and time slot.');
+      return;
+    }
 
     if (!rescheduleAvailability.available) {
-      setErrorMsg(`Cannot reschedule: ${rescheduleAvailability.message}`);
+      setRescheduleError(`Cannot reschedule: ${rescheduleAvailability.message}`);
       return;
     }
 
@@ -353,17 +381,18 @@ function AppointmentsContent() {
       const data = await res.json();
       setRescheduleLoading(false);
 
-      if (data.success) {
+      if (res.ok && data.success) {
         setSuccessMsg(`Appointment ${editingAppointment.appointmentId} rescheduled to ${editDate} at ${editTime}!`);
         setEditingAppointment(null);
+        setRescheduleError('');
         setRefreshKey((k) => k + 1);
         setTimeout(() => setSuccessMsg(''), 4000);
       } else {
-        setErrorMsg(data.error || 'Failed to reschedule appointment');
+        setRescheduleError(data.error || 'Failed to reschedule appointment');
       }
     } catch (err) {
       setRescheduleLoading(false);
-      setErrorMsg('Network error updating appointment');
+      setRescheduleError('Network error updating appointment');
     }
   };
 
@@ -636,9 +665,19 @@ function AppointmentsContent() {
                           <>
                             <button
                               onClick={() => {
+                                const standardSlots = [
+                                  '09:00 AM', '09:30 AM', '10:00 AM', '10:30 AM',
+                                  '11:00 AM', '11:30 AM', '12:00 PM', '01:30 PM',
+                                  '02:00 PM', '02:30 PM', '03:00 PM', '03:30 PM',
+                                ];
+                                const normalizedDate =
+                                  apt.date && /^\d{4}-\d{2}-\d{2}/.test(String(apt.date))
+                                    ? String(apt.date).slice(0, 10)
+                                    : new Date().toISOString().split('T')[0];
                                 setEditingAppointment(apt);
-                                setEditDate(apt.date);
-                                setEditTime(apt.time);
+                                setEditDate(normalizedDate);
+                                setEditTime(standardSlots.includes(apt.time) ? apt.time : '09:00 AM');
+                                setRescheduleError('');
                               }}
                               className="cursor-pointer p-1.5 hover:bg-surface-container rounded-lg text-outline hover:text-primary transition-colors"
                               title="Reschedule appointment"
@@ -698,8 +737,8 @@ function AppointmentsContent() {
             aria-labelledby="reschedule-modal-title"
             className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-md animate-fade-in"
           >
-            <div className="bg-surface-container-lowest rounded-2xl max-w-xl w-full clinical-shadow border border-outline-variant/30 overflow-hidden">
-              <div className="px-6 py-4.5 bg-primary text-on-primary flex justify-between items-center">
+            <div className="bg-surface-container-lowest rounded-2xl max-w-240 w-full clinical-shadow border border-outline-variant/30 overflow-hidden flex flex-col max-h-[90vh]">
+              <div className="px-6 py-4.5 bg-primary text-on-primary flex justify-between items-center shrink-0">
                 <div>
                   <h3 id="reschedule-modal-title" className="font-bold text-title-sm">Reschedule Clinical Slot</h3>
                   <p className="text-xs text-on-primary/80">Adjust patient visit time and specialist allocation</p>
@@ -709,7 +748,7 @@ function AppointmentsContent() {
                 </button>
               </div>
 
-              <form onSubmit={handleRescheduleSubmit} className="p-6 md:p-8 space-y-md">
+              <form onSubmit={handleRescheduleSubmit} noValidate className="p-6 md:p-8 space-y-md overflow-y-auto flex-1">
                 <div className="p-4 bg-surface-container/30 border border-outline-variant/20 rounded-2xl flex items-center justify-between">
                   <div>
                     <span className="text-[11px] font-bold uppercase tracking-wider text-outline block">Patient File</span>
@@ -752,6 +791,12 @@ function AppointmentsContent() {
                     {rescheduleAvailability.message}
                   </span>
                 </div>
+
+                {rescheduleError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400 text-xs font-semibold">
+                    {rescheduleError}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
@@ -797,7 +842,8 @@ function AppointmentsContent() {
                     Cancel
                   </button>
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={handleRescheduleSubmit}
                     disabled={rescheduleLoading || !rescheduleAvailability.available}
                     className="cursor-pointer px-6 py-2 bg-primary text-on-primary rounded-xl font-bold hover:opacity-90 disabled:opacity-50 transition-all clinical-shadow text-body-sm flex items-center gap-1.5"
                   >

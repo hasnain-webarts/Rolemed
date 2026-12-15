@@ -40,6 +40,15 @@ export async function GET(req) {
       );
     }
 
+    const roleDefaultDept =
+      user.role === 'lab-technician'
+        ? 'Clinical Pathology & Diagnostics Wing'
+        : user.role === 'pharmacist'
+          ? 'Central Pharmacy Dispensary'
+          : user.role === 'receptionist'
+            ? 'Front Desk & Patient Admissions'
+            : 'Clinical Operations';
+
     return NextResponse.json(
       {
         success: true,
@@ -48,14 +57,14 @@ export async function GET(req) {
           name: user.name,
           email: user.email,
           role: user.role,
-          department: user.department || 'Clinical Pathology & Diagnostics Wing',
-          employeeId: user.employeeId || 'EMP-LAB-01',
-          phone: user.phone || '03007654321',
-          dispensaryWing: user.dispensaryWing || 'Central Inpatient & Outpatient Dispensary',
-          labWing: user.labWing || 'Clinical Pathology & Diagnostics Wing',
-          licenseNumber: user.licenseNumber || 'RPh-882194-STATE',
-          certifications: user.certifications || 'MLT, ASCP Certified Specialist in Blood Banking',
-          office: user.office || 'Suite 501, Executive Tower',
+          department: user.department || roleDefaultDept,
+          employeeId: user.employeeId || '',
+          phone: user.phone || '',
+          dispensaryWing: user.dispensaryWing || '',
+          labWing: user.labWing || '',
+          licenseNumber: user.licenseNumber || '',
+          certifications: user.certifications || '',
+          office: user.office || '',
           consultationFee: user.consultationFee || 2500,
           bio: user.bio || '',
           deskStation: user.deskStation || 'Main Lobby Entrance • Counter B',
@@ -201,11 +210,7 @@ export async function PATCH(req) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Profile PATCH Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error updating staff profile' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error updating staff profile');
   }
 }
 

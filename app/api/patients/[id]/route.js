@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import connectDB from '@/db/connectDB';
-import { authenticateRoute } from '@/lib/authGuard';
+import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import { normalizePhoneForStorage } from '@/lib/phoneUtils';
 import Patient from '@/models/Patient';
 import Appointment from '@/models/Appointment';
@@ -72,15 +72,62 @@ export async function PATCH(req, { params }) {
     const { id } = await params;
     const body = await req.json();
 
-    if (body.phone) body.phone = normalizePhoneForStorage(body.phone);
-    if (body.emergencyPhone) body.emergencyPhone = normalizePhoneForStorage(body.emergencyPhone);
-    if (body.emergencyContact && typeof body.emergencyContact === 'object' && body.emergencyContact.phone) {
+    if (body.phone !== undefined) {
+      body.phone = normalizePhoneForStorage(body.phone);
+    }
+
+    // Normalize emergencyContact whether sent as an embedded object or legacy string + emergencyPhone
+    if (typeof body.emergencyContact === 'string' || body.emergencyPhone !== undefined) {
+      const contactName =
+        typeof body.emergencyContact === 'string' ? body.emergencyContact.trim() : undefined;
+      const contactPhone =
+        body.emergencyPhone !== undefined ? normalizePhoneForStorage(body.emergencyPhone) : undefined;
+      body.emergencyContact = {
+        ...(contactName !== undefined ? { name: contactName } : {}),
+        ...(contactPhone !== undefined ? { phone: contactPhone } : {}),
+        relation: 'Family',
+      };
+      delete body.emergencyPhone;
+    } else if (
+      body.emergencyContact &&
+      typeof body.emergencyContact === 'object' &&
+      body.emergencyContact.phone !== undefined
+    ) {
       body.emergencyContact.phone = normalizePhoneForStorage(body.emergencyContact.phone);
+    }
+
+    if (typeof body.allergies === 'string') {
+      body.allergies = body.allergies
+        .split(',')
+        .map((a) => a.trim())
+        .filter((a) => a && a.toLowerCase() !== 'none' && a.toLowerCase() !== 'n/a');
+    } else if (Array.isArray(body.allergies)) {
+      body.allergies = body.allergies.map((a) => String(a).trim()).filter(Boolean);
+    }
+
+    const ALLOWED_PATIENT_FIELDS = [
+      'name',
+      'age',
+      'gender',
+      'phone',
+      'cnic',
+      'email',
+      'bloodGroup',
+      'address',
+      'emergencyContact',
+      'allergies',
+      'medicalHistory',
+    ];
+    const safeUpdates = {};
+    for (const field of ALLOWED_PATIENT_FIELDS) {
+      if (body[field] !== undefined) {
+        safeUpdates[field] = body[field];
+      }
     }
 
     const patient = await Patient.findOneAndUpdate(
       { $or: [{ patientId: id.toUpperCase() }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null }] },
-      { $set: body },
+      { $set: safeUpdates },
       { new: true, runValidators: true }
     );
 
@@ -97,11 +144,7 @@ export async function PATCH(req, { params }) {
       patient,
     });
   } catch (error) {
-    console.error('[API Patient [id] PATCH Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update patient profile' },
-      { status: 500 }
-    );
+    return handleApiError(error, 'Failed to update patient profile');
   }
 }
 

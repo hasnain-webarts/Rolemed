@@ -104,21 +104,23 @@ const PatientSchema = new mongoose.Schema(
 // Static method to auto-generate next sequential PAT-xxx ID with atomic collision protection
 PatientSchema.statics.generateNextPatientId = async function () {
   try {
-    const lastPatient = await this.findOne({ patientId: /^PAT-\d+$/ })
-      .sort({ createdAt: -1 })
+    const records = await this.find({ patientId: /^PAT-\d+$/ })
       .select('patientId')
       .lean();
 
-    let seedFloor = 1;
-    if (lastPatient?.patientId) {
-      const match = lastPatient.patientId.match(/^PAT-(\d+)$/);
-      if (match) seedFloor = parseInt(match[1], 10) + 1;
+    let maxNum = 0;
+    for (const r of records) {
+      const m = r.patientId?.match(/^PAT-(\d+)$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxNum) maxNum = n;
+      }
     }
 
     return await Counter.getNextSequence('patientId', {
       prefix: 'PAT-',
       padLength: 3,
-      seedFloor,
+      seedFloor: maxNum + 1,
     });
   } catch (err) {
     console.warn('[Counter fallback triggered for patient ID]:', err.message);

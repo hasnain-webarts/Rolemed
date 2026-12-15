@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 import connectDB from '@/db/connectDB';
-import { authenticateRoute } from '@/lib/authGuard';
+import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import DiagnosticTest from '@/models/DiagnosticTest';
+import LabOrder from '@/models/LabOrder';
+import escapeRegex from '@/lib/escapeRegex';
+import { normalizeCatalogMetrics } from '@/lib/labCatalogUtils';
 import mongoose from 'mongoose';
 
 export const dynamic = 'force-dynamic';
@@ -39,11 +42,7 @@ export async function GET(req, { params }) {
 
     return NextResponse.json({ success: true, test }, { headers: NO_CACHE_HEADERS });
   } catch (error) {
-    console.error('[API Lab Tests GET [id] Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to retrieve test' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Failed to retrieve test');
   }
 }
 
@@ -76,15 +75,7 @@ export async function PATCH(req, { params }) {
     if (body.isActive !== undefined) updateFields.isActive = Boolean(body.isActive);
 
     if (Array.isArray(body.metrics)) {
-      updateFields.metrics = body.metrics.map((m) => ({
-        name: String(m.name || '').trim(),
-        key: String(m.key || m.name || '').toLowerCase().replace(/[^a-z0-9]/g, ''),
-        unit: String(m.unit || '').trim(),
-        referenceRange: String(m.referenceRange || '').trim(),
-        fieldType: ['number', 'text', 'select'].includes(m.fieldType) ? m.fieldType : 'number',
-        options: Array.isArray(m.options) ? m.options.map(String) : [],
-        isRequired: Boolean(m.isRequired),
-      })).filter((m) => Boolean(m.name && m.key));
+      updateFields.metrics = normalizeCatalogMetrics(body.metrics);
     }
 
     const updated = await DiagnosticTest.findOneAndUpdate(query, updateFields, {
@@ -108,17 +99,13 @@ export async function PATCH(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Tests PATCH [id] Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update test' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Failed to update test');
   }
 }
 
 /**
  * DELETE /api/lab/tests/[id]
- * Deactivates or removes a diagnostic test.
+ * Soft-disables referenced diagnostic tests or removes unreferenced ones.
  * Restricted to Admin and Lab Technicians only.
  */
 export async function DELETE(req, { params }) {
@@ -133,26 +120,46 @@ export async function DELETE(req, { params }) {
       ? { _id: id }
       : { testCode: id.toUpperCase().trim() };
 
-    const deleted = await DiagnosticTest.findOneAndDelete(query);
-    if (!deleted) {
+    const existing = await DiagnosticTest.findOne(query);
+    if (!existing) {
       return NextResponse.json(
         { success: false, error: `Diagnostic test '${id}' not found` },
         { status: 404, headers: NO_CACHE_HEADERS }
       );
     }
 
+    let refCount = 0;
+    if (typeof LabOrder?.countDocuments === 'function' && existing.testName) {
+      refCount = await LabOrder.countDocuments({
+        testName: new RegExp(`^${escapeRegex(existing.testName)}$`, 'i'),
+      });
+    }
+
+    if (refCount > 0) {
+      existing.isActive = false;
+      await existing.save();
+      return NextResponse.json(
+        {
+          success: true,
+          softDisabled: true,
+          test: existing,
+          message: `Diagnostic test '${existing.testName}' (${existing.testCode}) is referenced by ${refCount} lab order(s) and has been disabled instead of deleted.`,
+        },
+        { headers: NO_CACHE_HEADERS }
+      );
+    }
+
+    await DiagnosticTest.findOneAndDelete({ _id: existing._id });
+
     return NextResponse.json(
       {
         success: true,
-        message: `Diagnostic test '${deleted.testName}' (${deleted.testCode}) removed from catalog`,
+        softDisabled: false,
+        message: `Diagnostic test '${existing.testName}' (${existing.testCode}) removed from catalog`,
       },
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Tests DELETE [id] Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to remove test' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Failed to remove test');
   }
 }

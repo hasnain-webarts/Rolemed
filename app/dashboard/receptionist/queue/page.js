@@ -167,7 +167,7 @@ export default function ReceptionistQueue() {
         )}
 
         {successMsg && (
-          <div className="mb-lg p-md rounded-2xl bg-secondary-container text-on-secondary-container flex items-center gap-2 clinical-shadow font-semibold text-body-sm transition-all animate-bounce">
+          <div className="mb-lg p-md rounded-2xl bg-secondary-container text-on-secondary-container flex items-center gap-2 clinical-shadow font-semibold text-body-sm transition-all animate-fade-in">
             <Check className="w-5 h-5 text-secondary shrink-0" />
             <span>{successMsg}</span>
           </div>
@@ -240,6 +240,9 @@ export default function ReceptionistQueue() {
                               onChange={(e) => handleDoctorReassign(item, e.target.value)}
                               className="text-xs p-1 border-0 bg-transparent focus:ring-0 cursor-pointer font-bold text-primary disabled:opacity-50"
                             >
+                              {!doctors.some((d) => d.name === item.doctor && d.status !== 'Offline') && (
+                                <option value={item.doctor}>{item.doctor}</option>
+                              )}
                               {doctors
                                 .filter((d) => d.status !== 'Offline')
                                 .map((d) => (

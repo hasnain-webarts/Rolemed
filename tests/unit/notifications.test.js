@@ -90,7 +90,7 @@ describe('Omnichannel Notification System & Pakistani Messaging Suite', () => {
       expect(content.title).toContain('LAB-305');
       expect(content.message).toContain('Muhammad Ali');
       expect(content.message).toContain('Complete Blood Picture');
-      expect(content.message).toContain('settled');
+      expect(content.message.toLowerCase()).toContain('settled');
       expect(content.html).toContain('Paid &amp; Settled');
       expect(content.html).toContain('Zainab Bibi');
     });
@@ -299,7 +299,7 @@ describe('Omnichannel Notification System & Pakistani Messaging Suite', () => {
       expect(rescheduled.message.toLowerCase()).not.toContain('login');
     });
 
-    it('renders full structured parameter table, critical alert, invoice ref, and multi-report cards for LAB_REPORT_READY', () => {
+    it('renders concise PDF cover note, critical alert, invoice ref, and multi-test list for LAB_REPORT_READY', () => {
       const fullContent = generateNotificationContent('LAB_REPORT_READY', {
         orderId: 'REQ-313, REQ-314',
         patientName: 'Muhammad Ahmed',
@@ -333,15 +333,17 @@ describe('Omnichannel Notification System & Pakistani Messaging Suite', () => {
       });
 
       expect(fullContent.title).toContain('Official Diagnostic Lab Reports Verified (2 Tests');
-      expect(fullContent.message).toContain('settled');
-      expect(fullContent.message).toContain('Findings Summary:');
+      expect(fullContent.message).toContain('Paid & Settled');
+      expect(fullContent.message).toContain('letterhead PDF');
+      expect(fullContent.message).toContain('CRITICAL CLINICAL ALERT');
+      expect(fullContent.html).toContain('Official PDF Report Attached');
       expect(fullContent.html).toContain('Paid &amp; Settled');
       expect(fullContent.html).toContain('Invoice: LAB-INV-713');
-      expect(fullContent.html).toContain('Hemoglobin (Hb)');
-      expect(fullContent.html).toContain('14.2 g/dL');
-      expect(fullContent.html).toContain('13.5 - 17.5 (M)');
-      expect(fullContent.html).toContain('Mild leukocytosis noted');
+      expect(fullContent.html).toContain('Fasting Blood Sugar (FBS)');
+      expect(fullContent.html).toContain('Complete Blood Count (CBC) with ESR');
+      expect(fullContent.html).toContain('PDF document');
       expect(fullContent.html).toContain('CRITICAL CLINICAL ALERT');
+      expect(fullContent.html).not.toContain('14.2 g/dL');
     });
 
     it('renders booking & receipt details cleanly for LAB_ORDER_CONFIRMED', () => {

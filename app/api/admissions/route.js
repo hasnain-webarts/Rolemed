@@ -17,7 +17,8 @@ export async function GET(req) {
     const status = searchParams.get('status');
     const ward = searchParams.get('ward');
     const search = searchParams.get('search');
-    const limit = parseInt(searchParams.get('limit') || '100', 10);
+    const rawLimit = Number.parseInt(searchParams.get('limit') || '100', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 100;
 
     const query = {};
 
@@ -98,6 +99,21 @@ export async function POST(req) {
 
     const normalizedBed = bedNumber.trim().toUpperCase();
 
+    // Prevent admitting a patient who already has an active inpatient stay
+    const existingActiveAdmission = await Admission.findOne({
+      patientId: patientId.toUpperCase(),
+      status: 'Admitted',
+    });
+    if (existingActiveAdmission) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Patient ${existingActiveAdmission.patientName} (${existingActiveAdmission.patientId}) is already admitted in ${existingActiveAdmission.ward}, Bed ${existingActiveAdmission.bedNumber}. Discharge or transfer them first.`,
+        },
+        { status: 409 }
+      );
+    }
+
     // Check if bed is already occupied by an active inpatient
     const bedTaken = await Admission.findOne({
       ward,
@@ -115,9 +131,10 @@ export async function POST(req) {
       );
     }
 
-    // Biomedical Maintenance & Operational Status Check from Equipment Fleet
+    // Biomedical Maintenance & Operational Status Check from Equipment Fleet (scoped by ward)
     const bedAsset = await Equipment.findOne({
       category: 'Hospital Bed',
+      department: ward,
       bedNumber: normalizedBed,
       isArchived: false,
     });
@@ -169,7 +186,7 @@ export async function POST(req) {
         await bedAsset.save();
       } else {
         await Equipment.findOneAndUpdate(
-          { category: 'Hospital Bed', bedNumber: normalizedBed },
+          { category: 'Hospital Bed', department: ward, bedNumber: normalizedBed },
           {
             $set: {
               status: 'In Use',
@@ -218,10 +235,6 @@ export async function POST(req) {
         { status: 409 }
       );
     }
-    console.error('[API Admissions POST Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to admit patient' },
-      { status: 500 }
-    );
+    return handleApiError(error, 'Failed to admit patient');
   }
 }

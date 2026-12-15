@@ -15,7 +15,7 @@ const NO_CACHE_HEADERS = {
 
 export async function PATCH(req, { params }) {
   try {
-    const auth = await authenticateRoute(req, 'admin');
+    const auth = await authenticateRoute(req, ['admin', 'receptionist']);
     if (auth instanceof NextResponse) return auth;
 
     await connectDB();
@@ -47,17 +47,13 @@ export async function PATCH(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Duty-Roster [id] PATCH Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error updating duty roster' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error updating duty roster');
   }
 }
 
 export async function DELETE(req, { params }) {
   try {
-    const auth = await authenticateRoute(req, 'admin');
+    const auth = await authenticateRoute(req, ['admin', 'receptionist']);
     if (auth instanceof NextResponse) return auth;
 
     await connectDB();
@@ -76,8 +72,8 @@ export async function DELETE(req, { params }) {
         action: 'DELETE',
         module: 'Schedules',
         description: `Removed shift assignment for ${roster.staffName} (${roster.date})`,
-        user: 'Admin Administrator',
-        userRole: 'admin',
+        user: auth.user?.name || 'Admin Administrator',
+        userRole: auth.user?.role || 'admin',
         alert: false,
       });
     } catch (auditErr) {
@@ -92,11 +88,7 @@ export async function DELETE(req, { params }) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Duty-Roster [id] DELETE Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error deleting duty roster' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error deleting duty roster');
   }
 }
 

@@ -3,6 +3,7 @@ import connectDB from '@/db/connectDB';
 import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import LabInvoice from '@/models/LabInvoice';
 import LabOrder from '@/models/LabOrder';
+import HospitalInvoice from '@/models/HospitalInvoice';
 import DiagnosticTest from '@/models/DiagnosticTest';
 import Patient from '@/models/Patient';
 import Counter from '@/models/Counter';
@@ -36,14 +37,17 @@ export async function GET(req) {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get('search') || '';
     const status = searchParams.get('status') || '';
-    const limit = parseInt(searchParams.get('limit') || '200', 10);
+    const rawLimit = Number.parseInt(searchParams.get('limit') || '200', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 200) : 200;
 
     const query = {};
 
     if (status && status !== 'all') {
-      if (status.toLowerCase() === 'paid') query.paymentStatus = 'Paid';
-      else if (status.toLowerCase() === 'unpaid') query.paymentStatus = 'Unpaid';
-      else if (status.toLowerCase() === 'waived') query.paymentStatus = 'Waived';
+      const normalizedStatus = status.toLowerCase().trim();
+      if (normalizedStatus === 'paid') query.paymentStatus = 'Paid';
+      else if (normalizedStatus === 'partially paid' || normalizedStatus === 'partiallypaid') query.paymentStatus = 'Partially Paid';
+      else if (normalizedStatus === 'unpaid') query.paymentStatus = 'Unpaid';
+      else if (normalizedStatus === 'waived') query.paymentStatus = 'Waived';
       else query.paymentStatus = status;
     }
 
@@ -69,6 +73,15 @@ export async function GET(req) {
             _id: '$paymentStatus',
             count: { $sum: 1 },
             revenue: { $sum: { $ifNull: ['$totalAmount', 0] } },
+            collectedRevenue: {
+              $sum: {
+                $cond: [
+                  { $eq: ['$paymentStatus', 'Paid'] },
+                  { $ifNull: ['$totalAmount', 0] },
+                  { $ifNull: ['$paidAmount', { $ifNull: ['$advancePaid', 0] }] },
+                ],
+              },
+            },
           },
         },
       ]),
@@ -84,9 +97,12 @@ export async function GET(req) {
       totalInvoices += row.count || 0;
       if (row._id === 'Paid') {
         paidCount = row.count || 0;
-        totalRevenue += row.revenue || 0;
+        totalRevenue += row.collectedRevenue ?? row.revenue ?? 0;
+      } else if (row._id === 'Partially Paid') {
+        unpaidCount += row.count || 0;
+        totalRevenue += row.collectedRevenue ?? 0;
       } else if (row._id === 'Unpaid') {
-        unpaidCount = row.count || 0;
+        unpaidCount += row.count || 0;
       } else if (row._id === 'Waived') {
         waivedCount = row.count || 0;
       }
@@ -110,11 +126,7 @@ export async function GET(req) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Invoices GET Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to retrieve lab invoices' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Failed to retrieve lab invoices');
   }
 }
 
@@ -183,8 +195,9 @@ export async function POST(req) {
       );
     }
 
-    const numericDiscount = Math.max(0, parseFloat(discount) || 0);
-    const finalTotal = Math.max(0, Math.round((calculatedSubtotal - numericDiscount) * 100) / 100);
+    const roundedSubtotal = Math.round(calculatedSubtotal * 100) / 100;
+    const appliedDiscount = Math.min(roundedSubtotal, Math.max(0, parseFloat(discount) || 0));
+    const finalTotal = Math.max(0, Math.round((roundedSubtotal - appliedDiscount) * 100) / 100);
     const numericAdvance = Math.max(0, parseFloat(body.advancePaid || 0));
     const cappedAdvance = Math.min(finalTotal, numericAdvance);
     const isWaived = paymentStatus === 'Waived';
@@ -236,6 +249,24 @@ export async function POST(req) {
             success: false,
             error: `Invoice ${existingOrderInvoice.invoiceId} already exists for order(s) ${overlapping.join(', ')} (Status: ${existingOrderInvoice.paymentStatus}). Please settle or void the existing invoice instead of creating a duplicate.`,
             existingInvoiceId: existingOrderInvoice.invoiceId,
+          },
+          { status: 409, headers: NO_CACHE_HEADERS }
+        );
+      }
+    }
+
+    if (linkedOrderIds.length > 0 && typeof HospitalInvoice?.findOne === 'function') {
+      const findHospInv = HospitalInvoice.findOne({
+        'items.referenceId': { $in: linkedOrderIds },
+        paymentStatus: { $in: ['Paid', 'Unpaid', 'Waived'] },
+      });
+      const existingHospitalInvoice = findHospInv?.lean ? await findHospInv.lean() : await findHospInv;
+      if (existingHospitalInvoice) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Hospital invoice ${existingHospitalInvoice.invoiceId} already covers order(s) ${linkedOrderIds.join(', ')} (Status: ${existingHospitalInvoice.paymentStatus}).`,
+            existingInvoiceId: existingHospitalInvoice.invoiceId,
           },
           { status: 409, headers: NO_CACHE_HEADERS }
         );
@@ -307,28 +338,36 @@ export async function POST(req) {
       String(consultationId || '').trim().toUpperCase() ||
       (autoCreatedOrderIds.length > 0 ? invoiceId : '');
 
-    const newInvoice = await LabInvoice.create({
-      invoiceId,
-      patient: validPatientObjectId,
-      patientId: normalizedPatientId,
-      patientName: patientName.trim(),
-      ...(sanitizedPatientDetails ? { patientDetails: sanitizedPatientDetails } : {}),
-      orderId: finalOrderIds[0] || '',
-      orderIds: finalOrderIds,
-      consultationId: finalConsultationId,
-      tests: processedTests,
-      subtotal: Math.round(calculatedSubtotal * 100) / 100,
-      discount: numericDiscount,
-      totalAmount: finalTotal,
-      advancePaid: effectivePaid,
-      paidAmount: effectivePaid,
-      balanceDue: balanceRemaining,
-      paymentStatus: derivedStatus,
-      paymentMethod,
-      billedBy: user?.name || body.billedBy || billedBy || 'Laboratory Technologist',
-      notes: notes.trim(),
-      date: todayDate,
-    });
+    let newInvoice;
+    try {
+      newInvoice = await LabInvoice.create({
+        invoiceId,
+        patient: validPatientObjectId,
+        patientId: normalizedPatientId,
+        patientName: patientName.trim(),
+        ...(sanitizedPatientDetails ? { patientDetails: sanitizedPatientDetails } : {}),
+        orderId: finalOrderIds[0] || '',
+        orderIds: finalOrderIds,
+        consultationId: finalConsultationId,
+        tests: processedTests,
+        subtotal: roundedSubtotal,
+        discount: appliedDiscount,
+        totalAmount: finalTotal,
+        advancePaid: effectivePaid,
+        paidAmount: effectivePaid,
+        balanceDue: balanceRemaining,
+        paymentStatus: derivedStatus,
+        paymentMethod,
+        billedBy: user?.name || body.billedBy || billedBy || 'Laboratory Technologist',
+        notes: notes.trim(),
+        date: todayDate,
+      });
+    } catch (createErr) {
+      if (autoCreatedOrderIds.length > 0 && typeof LabOrder.deleteMany === 'function') {
+        await LabOrder.deleteMany({ orderId: { $in: autoCreatedOrderIds } }).catch(() => {});
+      }
+      throw createErr;
+    }
 
     // Synchronize associated LabOrder billing state across pre-existing linked orders
     if (linkedOrderIds.length > 0) {
@@ -420,11 +459,7 @@ export async function POST(req) {
       { status: 201, headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Invoices POST Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to create lab invoice' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Failed to create lab invoice');
   }
 }
 

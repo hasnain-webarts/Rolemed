@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import connectDB from '@/db/connectDB';
-import { authenticateRoute } from '@/lib/authGuard';
+import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import DiagnosticTest, { DEFAULT_DIAGNOSTIC_CATALOG } from '@/models/DiagnosticTest';
 import escapeRegex from '@/lib/escapeRegex';
+import { normalizeCatalogMetrics } from '@/lib/labCatalogUtils';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -83,11 +84,7 @@ export async function GET(req) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Tests GET Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to retrieve diagnostic tests' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Failed to retrieve diagnostic tests');
   }
 }
 
@@ -134,16 +131,8 @@ export async function POST(req) {
       );
     }
 
-    // Clean metrics
-    const validatedMetrics = (Array.isArray(metrics) ? metrics : []).map((m) => ({
-      name: String(m.name || '').trim(),
-      key: String(m.key || m.name || '').toLowerCase().replace(/[^a-z0-9]/g, ''),
-      unit: String(m.unit || '').trim(),
-      referenceRange: String(m.referenceRange || '').trim(),
-      fieldType: ['number', 'text', 'select'].includes(m.fieldType) ? m.fieldType : 'number',
-      options: Array.isArray(m.options) ? m.options.map(String) : [],
-      isRequired: Boolean(m.isRequired),
-    })).filter((m) => Boolean(m.name && m.key));
+    // Clean metrics and ensure unique parameter keys
+    const validatedMetrics = normalizeCatalogMetrics(metrics);
 
     const newTest = await DiagnosticTest.create({
       testCode: cleanCode,
@@ -166,10 +155,6 @@ export async function POST(req) {
       { status: 201, headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Lab Tests POST Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to register diagnostic test' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Failed to register diagnostic test');
   }
 }

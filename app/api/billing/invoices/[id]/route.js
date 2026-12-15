@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import connectDB from '@/db/connectDB';
-import { authenticateRoute } from '@/lib/authGuard';
+import { authenticateRoute, handleApiError } from '@/lib/authGuard';
 import HospitalInvoice from '@/models/HospitalInvoice';
+import Prescription from '@/models/Prescription';
+import LabOrder from '@/models/LabOrder';
 import AuditLog from '@/models/AuditLog';
 import mongoose from 'mongoose';
 
@@ -71,13 +73,17 @@ export async function PATCH(req, { params }) {
     }
 
     const { paymentStatus, paymentMethod, notes } = body;
+    const prevStatus = invoice.paymentStatus;
 
-    if (paymentStatus && ['Paid', 'Unpaid', 'Waived', 'Refunded'].includes(paymentStatus)) {
+    if (paymentStatus && ['Paid', 'Unpaid', 'Partially Paid', 'Waived'].includes(paymentStatus)) {
       invoice.paymentStatus = paymentStatus;
       if (paymentStatus === 'Paid') {
         invoice.paidAmount = invoice.totalAmount;
         invoice.paidAt = new Date();
         invoice.collectedBy = auth.user?.name || invoice.collectedBy;
+      } else if (paymentStatus === 'Unpaid' || paymentStatus === 'Waived') {
+        invoice.paidAmount = 0;
+        invoice.paidAt = null;
       }
     }
 
@@ -91,20 +97,48 @@ export async function PATCH(req, { params }) {
 
     await invoice.save();
 
-    await AuditLog.create({
-      action: 'HOSPITAL_INVOICE_UPDATED',
-      performedBy: auth.user?.id || 'SYSTEM',
-      performedByName: auth.user?.name || 'Cashier',
-      performedByRole: auth.user?.role || 'receptionist',
-      targetModel: 'HospitalInvoice',
-      targetId: invoice._id.toString(),
-      details: {
-        invoiceId: invoice.invoiceId,
-        paymentStatus: invoice.paymentStatus,
-        paymentMethod: invoice.paymentMethod,
-      },
-      ipAddress: req.headers.get('x-forwarded-for') || '127.0.0.1',
-    });
+    // When transitioning to Paid, settle linked Prescription and LabOrder records
+    if (invoice.paymentStatus === 'Paid' && prevStatus !== 'Paid' && Array.isArray(invoice.items)) {
+      const rxRefs = invoice.items
+        .filter((it) => it.referenceId && (it.itemType === 'Medication' || it.department === 'Pharmacy'))
+        .map((it) => it.referenceId);
+      if (rxRefs.length > 0 && typeof Prescription?.updateMany === 'function') {
+        const objectIds = rxRefs.filter((r) => mongoose.Types.ObjectId.isValid(r));
+        await Prescription.updateMany(
+          {
+            $or: [
+              ...(objectIds.length > 0 ? [{ _id: { $in: objectIds } }] : []),
+              { prescriptionId: { $in: rxRefs } },
+              { consultationId: { $in: rxRefs } },
+            ],
+          },
+          { $set: { paymentStatus: 'Paid' } }
+        ).catch(() => {});
+      }
+
+      const labRefs = invoice.items
+        .filter((it) => it.referenceId && (it.itemType === 'Diagnostic Test' || it.department === 'Laboratory'))
+        .map((it) => it.referenceId);
+      if (labRefs.length > 0 && typeof LabOrder?.updateMany === 'function') {
+        await LabOrder.updateMany(
+          { orderId: { $in: labRefs } },
+          { $set: { billingStatus: 'Paid', invoiceId: invoice.invoiceId } }
+        ).catch(() => {});
+      }
+    }
+
+    try {
+      await AuditLog.create({
+        action: 'BILLING',
+        module: 'Billing',
+        description: `Updated hospital invoice ${invoice.invoiceId} (${invoice.paymentStatus} via ${invoice.paymentMethod})`,
+        user: auth.user?.name || 'Cashier',
+        userRole: auth.user?.role || 'receptionist',
+        ip: req.headers.get('x-forwarded-for') || '127.0.0.1',
+      });
+    } catch (auditErr) {
+      console.warn('[API Hospital Invoice [id] Audit Warning]:', auditErr.message);
+    }
 
     return NextResponse.json({
       success: true,
@@ -112,7 +146,6 @@ export async function PATCH(req, { params }) {
       invoice,
     });
   } catch (error) {
-    console.error('[API Hospital Invoice [id] PATCH Error]:', error);
-    return NextResponse.json({ success: false, error: 'Failed to update invoice' }, { status: 500 });
+    return handleApiError(error, 'Failed to update invoice');
   }
 }

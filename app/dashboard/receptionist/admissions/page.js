@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Search, Bed, Plus, Check, DoorOpen, AlertCircle, Loader2, Filter, UserCheck, ShieldAlert, ArrowRightLeft, X, Wrench, Printer } from 'lucide-react';
 import Sidebar from '@/components/Receptionist_Sidebar';
 import Footer from '@/components/Footer';
@@ -90,11 +90,12 @@ export default function ReceptionistAdmissions() {
           const doctorList = docData.doctors || docData.staff || [];
           if (docData.success && doctorList.length > 0) {
             setDoctors(doctorList);
-            if (!selectedDoctor) {
+            setSelectedDoctor((prev) => {
+              if (prev) return prev;
               const first = doctorList[0];
               const docName = first.name.startsWith('Dr.') ? first.name : `Dr. ${first.name}`;
-              setSelectedDoctor(`${docName} (${first.department || first.specialization || 'Medicine'})`);
-            }
+              return `${docName} (${first.department || first.specialization || 'Medicine'})`;
+            });
           }
         }
       } catch (err) {
@@ -113,7 +114,7 @@ export default function ReceptionistAdmissions() {
     return () => {
       ignore = true;
     };
-  }, [refreshKey, selectedDoctor]);
+  }, [refreshKey]);
 
   // Group backend equipment beds by department / ward
   const wardBedsMap = useMemo(() => {
@@ -147,16 +148,27 @@ export default function ReceptionistAdmissions() {
     });
   }, [wardBedsMap]);
 
-  // Map equipment fleet bed assets by bedNumber
+  // Map equipment fleet bed assets by ward + bedNumber
   const bedAssetMap = useMemo(() => {
     const map = {};
     for (const b of equipmentBeds) {
       if (b.bedNumber) {
-        map[b.bedNumber.trim().toUpperCase()] = b;
+        const deptKey = (b.department || '').trim().toLowerCase();
+        const bedKey = b.bedNumber.trim().toUpperCase();
+        map[`${deptKey}::${bedKey}`] = b;
       }
     }
     return map;
   }, [equipmentBeds]);
+
+  const getBedAsset = useCallback(
+    (wardName, bedId) => {
+      const deptKey = (wardName || '').trim().toLowerCase();
+      const bedKey = (bedId || '').trim().toUpperCase();
+      return bedAssetMap[`${deptKey}::${bedKey}`];
+    },
+    [bedAssetMap]
+  );
 
   // Compute currently occupied beds in the selected ward
   const occupiedBedsInWard = useMemo(() => {
@@ -166,7 +178,7 @@ export default function ReceptionistAdmissions() {
         if (a.status !== 'Admitted') return false;
         const admW = (a.ward || '').toLowerCase().trim();
         const selW = (selectedWard || '').toLowerCase().trim();
-        return admW === selW || admW.includes(selW) || selW.includes(admW);
+        return admW === selW;
       })
       .forEach((a) => {
         const bedKey = (a.bedNumber || '').trim().toUpperCase();
@@ -204,7 +216,7 @@ export default function ReceptionistAdmissions() {
 
     const firstAvailable = bedIds.find((b) => {
       const isOcc = occupied[b];
-      const asset = bedAssetMap[b];
+      const asset = getBedAsset(ward, b);
       const isMaint = asset && ['Under Maintenance', 'Needs Inspection', 'Decommissioned'].includes(asset.status);
       return !isOcc && !isMaint;
     });
@@ -228,7 +240,7 @@ export default function ReceptionistAdmissions() {
     }
 
     // Verify bed is not under biomedical maintenance or decommissioned
-    const chosenAsset = bedAssetMap[bedNumber.trim().toUpperCase()];
+    const chosenAsset = getBedAsset(selectedWard, bedNumber);
     if (chosenAsset && ['Under Maintenance', 'Needs Inspection', 'Decommissioned'].includes(chosenAsset.status)) {
       setErrorMsg(`Bed ${bedNumber} in ${selectedWard} is currently marked as "${chosenAsset.status}" for servicing. Please select an operational vacant bed.`);
       return;
@@ -353,7 +365,7 @@ export default function ReceptionistAdmissions() {
         if (a.status !== 'Admitted') return false;
         const admW = (a.ward || '').toLowerCase().trim();
         const trW = (transferWard || '').toLowerCase().trim();
-        const wardMatches = admW === trW || admW.includes(trW) || trW.includes(admW);
+        const wardMatches = admW === trW;
         return wardMatches && a.admissionId !== transferringAdmission?.admissionId;
       })
       .forEach((a) => {
@@ -361,7 +373,7 @@ export default function ReceptionistAdmissions() {
       });
 
     return list.map((b) => {
-      const asset = bedAssetMap[b];
+      const asset = getBedAsset(transferWard, b);
       const isMaint = asset && ['Under Maintenance', 'Needs Inspection', 'Decommissioned'].includes(asset.status);
       return {
         bedId: b,
@@ -371,7 +383,7 @@ export default function ReceptionistAdmissions() {
         condition: asset?.condition,
       };
     });
-  }, [admissions, transferWard, transferringAdmission, wardBedsMap, bedAssetMap]);
+  }, [admissions, transferWard, transferringAdmission, wardBedsMap, getBedAsset]);
 
   const openTransferModal = (adm) => {
     setTransferringAdmission(adm);
@@ -386,7 +398,7 @@ export default function ReceptionistAdmissions() {
         if (a.status !== 'Admitted') return false;
         const admW = (a.ward || '').toLowerCase().trim();
         const targetW = (ward || '').toLowerCase().trim();
-        return (admW === targetW || admW.includes(targetW) || targetW.includes(admW)) && a.admissionId !== adm.admissionId;
+        return admW === targetW && a.admissionId !== adm.admissionId;
       })
       .forEach((a) => {
         if (a.bedNumber) occupied[a.bedNumber.trim().toUpperCase()] = true;
@@ -394,7 +406,7 @@ export default function ReceptionistAdmissions() {
 
     const firstVacant = list.find((b) => {
       const isOcc = occupied[b];
-      const asset = bedAssetMap[b];
+      const asset = getBedAsset(ward, b);
       const isMaint = asset && ['Under Maintenance', 'Needs Inspection', 'Decommissioned'].includes(asset.status);
       return !isOcc && !isMaint && b !== adm.bedNumber;
     });
@@ -413,7 +425,7 @@ export default function ReceptionistAdmissions() {
       return;
     }
 
-    const targetAsset = bedAssetMap[transferBed.trim().toUpperCase()];
+    const targetAsset = getBedAsset(transferWard, transferBed);
     if (targetAsset && ['Under Maintenance', 'Needs Inspection', 'Decommissioned'].includes(targetAsset.status)) {
       setErrorMsg(`Target Bed ${transferBed} is currently marked as "${targetAsset.status}" for servicing. Please select an operational vacant bed.`);
       return;
@@ -530,18 +542,25 @@ export default function ReceptionistAdmissions() {
             </p>
           </div>
 
-          <div className="glass-card p-md rounded-2xl clinical-shadow border-l-4 border-error">
-            <div className="flex justify-between items-center mb-1">
-              <span className="text-outline text-xs font-bold uppercase tracking-wider">ICU Status</span>
-              <span className="font-mono text-error font-bold text-xs">{icuOccupied} / 6 Occupied</span>
-            </div>
-            <h3 className="font-bold text-headline-md text-on-surface">
-              {icuOccupied >= 6 ? 'FULL' : `${6 - icuOccupied} Available`}
-            </h3>
-            <p className="text-xs text-outline font-medium mt-1">
-              {icuOccupied >= 5 ? 'High Critical Alert — Near Capacity' : 'Intensive care capacity nominal'}
-            </p>
-          </div>
+          {(() => {
+            const icuWardKey = availableWards.find((w) => w.toUpperCase().includes('ICU'));
+            const icuTotal = icuWardKey ? (wardBedsMap[icuWardKey] || []).length : 0;
+            const icuRemaining = Math.max(0, icuTotal - icuOccupied);
+            return (
+              <div className="glass-card p-md rounded-2xl clinical-shadow border-l-4 border-error">
+                <div className="flex justify-between items-center mb-1">
+                  <span className="text-outline text-xs font-bold uppercase tracking-wider">ICU Status</span>
+                  <span className="font-mono text-error font-bold text-xs">{icuOccupied} / {icuTotal} Occupied</span>
+                </div>
+                <h3 className="font-bold text-headline-md text-on-surface">
+                  {icuTotal > 0 && icuOccupied >= icuTotal ? 'FULL' : `${icuRemaining} Available`}
+                </h3>
+                <p className="text-xs text-outline font-medium mt-1">
+                  {icuTotal > 0 && icuOccupied >= icuTotal - 1 ? 'High Critical Alert — Near Capacity' : 'Intensive care capacity nominal'}
+                </p>
+              </div>
+            );
+          })()}
 
           <div className="glass-card p-md rounded-2xl clinical-shadow border-l-4 border-secondary">
             <div className="flex justify-between items-center mb-1">
@@ -576,7 +595,11 @@ export default function ReceptionistAdmissions() {
                 >
                   <option value="">Select Patient from Registry...</option>
                   {patients.map((p) => (
-                    <option key={p._id || p.patientId} value={p.patientId}>
+                    <option
+                      key={p._id || p.patientId}
+                      value={p.patientId}
+                      disabled={p.status === 'Inpatient'}
+                    >
                       {p.name} ({p.patientId}) {p.cnic ? `• ${p.cnic}` : ''} {p.status === 'Inpatient' ? '• [Already Inpatient]' : ''}
                     </option>
                   ))}
@@ -647,7 +670,7 @@ export default function ReceptionistAdmissions() {
                   {activeWardBeds.map((bedId) => {
                     const occ = occupiedBedsInWard[bedId];
                     const isOccupied = !!occ;
-                    const asset = bedAssetMap[bedId];
+                    const asset = getBedAsset(selectedWard, bedId);
                     const isMaintenance = asset && ['Under Maintenance', 'Needs Inspection', 'Decommissioned'].includes(asset.status);
                     const isSelected = bedNumber === bedId;
                     const disabled = isOccupied || isMaintenance;
@@ -876,10 +899,10 @@ export default function ReceptionistAdmissions() {
 
                       <div className="flex justify-between items-center pt-2 border-t border-outline-variant/10 text-xs">
                         <span className="text-outline">
-                          Admitted: <strong className="text-on-surface">{adm.admissionDate}</strong>
+                          Admitted: <strong className="text-on-surface">{adm.admissionDate ? new Date(adm.admissionDate).toLocaleDateString() : '—'}</strong>
                           {adm.dischargeDate && (
                             <>
-                              {' • '}Discharged: <strong className="text-on-surface">{adm.dischargeDate}</strong>
+                              {' • '}Discharged: <strong className="text-on-surface">{new Date(adm.dischargeDate).toLocaleDateString()}</strong>
                             </>
                           )}
                         </span>
@@ -944,7 +967,7 @@ export default function ReceptionistAdmissions() {
             aria-labelledby="transfer-modal-title"
             className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in"
           >
-            <div className="bg-surface-container-lowest rounded-2xl max-w-240 w-full border border-outline-variant/20 shadow-2xl overflow-hidden flex flex-col">
+            <div className="bg-surface-container-lowest rounded-2xl max-w-240 w-full border border-outline-variant/20 shadow-2xl overflow-hidden flex flex-col max-h-[90vh] overflow-y-auto">
               <div className="p-5 border-b border-outline-variant/10 flex justify-between items-center bg-surface-container/30">
                 <div className="flex items-center gap-2">
                   <ArrowRightLeft className="w-5 h-5 text-primary" />
@@ -998,7 +1021,7 @@ export default function ReceptionistAdmissions() {
                         });
                       const firstVacant = list.find((b) => {
                         const isOcc = occupied[b];
-                        const asset = bedAssetMap[b];
+                        const asset = getBedAsset(w, b);
                         const isMaint = asset && ['Under Maintenance', 'Needs Inspection', 'Decommissioned'].includes(asset.status);
                         return !isOcc && !isMaint;
                       });

@@ -241,13 +241,15 @@ export default function ReceptionistProfile() {
                     />
                   </div>
                   <div>
-                    <label className="block text-outline font-bold text-xs mb-1">Official Email</label>
+                    <label className="block text-outline font-bold text-xs mb-1">
+                      Official Email <span className="font-normal text-[10px]">(Managed by Admin)</span>
+                    </label>
                     <input
                       type="email"
-                      required
+                      readOnly
+                      disabled
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full p-3 bg-surface-bright border border-outline-variant/40 rounded-xl font-semibold outline-none focus:border-primary text-body-sm font-mono"
+                      className="w-full p-3 bg-surface-container-high/40 border border-outline-variant/40 rounded-xl font-semibold text-outline cursor-not-allowed text-body-sm font-mono"
                     />
                   </div>
                 </div>
@@ -271,6 +273,19 @@ export default function ReceptionistProfile() {
                       className="w-full p-3 bg-surface-bright border border-outline-variant/40 rounded-xl font-semibold outline-none focus:border-primary text-body-sm"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-outline font-bold text-xs mb-1 flex items-center gap-1.5">
+                    <Clock size={13} className="text-primary" /> Duty Shift Hours
+                  </label>
+                  <input
+                    type="text"
+                    value={shiftHours}
+                    onChange={(e) => setShiftHours(e.target.value)}
+                    placeholder="e.g., Morning Shift (07:00 - 15:00)"
+                    className="w-full p-3 bg-surface-bright border border-outline-variant/40 rounded-xl font-semibold outline-none focus:border-primary text-body-sm"
+                  />
                 </div>
 
                 <div className="flex justify-end">

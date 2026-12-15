@@ -48,7 +48,7 @@ export async function GET(req) {
       });
     }
 
-    if (status && ['Paid', 'Unpaid', 'Waived', 'Refunded'].includes(status)) {
+    if (status && ['Paid', 'Unpaid', 'Partially Paid', 'Waived'].includes(status)) {
       query.paymentStatus = status;
     }
 
@@ -140,6 +140,15 @@ export async function POST(req) {
     // Verify subtotal and resolve authoritative prices from DB when referenceId exists
     let computedSubtotal = 0;
     const validatedItems = [];
+    const rxCache = new Map();
+    const rxItemCounts = new Map();
+
+    for (const it of items) {
+      const refId = (it.referenceId || '').trim();
+      if (refId && (it.itemType === 'Medication' || it.department === 'Pharmacy')) {
+        rxItemCounts.set(refId, (rxItemCounts.get(refId) || 0) + 1);
+      }
+    }
 
     for (const it of items) {
       const qty = Math.max(1, Number(it.quantity) || 1);
@@ -149,17 +158,46 @@ export async function POST(req) {
 
       if (refId) {
         if (it.itemType === 'Medication' || it.department === 'Pharmacy') {
-          const rx = mongoose.Types.ObjectId.isValid(refId)
-            ? await Prescription.findById(refId).lean()
-            : await Prescription.findOne({ $or: [{ prescriptionId: refId }, { consultationId: refId }] }).lean();
+          let rx = rxCache.get(refId);
+          if (rx === undefined) {
+            rx = mongoose.Types.ObjectId.isValid(refId)
+              ? await Prescription.findById(refId).lean()
+              : await Prescription.findOne({ $or: [{ prescriptionId: refId }, { consultationId: refId }] }).lean();
+            rxCache.set(refId, rx || null);
+          }
           if (rx) {
-            const rxTotal = Number(rx.totalAmount) || (rx.drugs || []).reduce(
-              (acc, d) => acc + (Number(d.totalPrice) || (Number(d.unitPrice || 0) * Number(d.qtyNeeded || 1))),
-              0
-            );
-            if (rxTotal > 0) {
-              unitPrice = rxTotal;
-              lineTotal = rxTotal;
+            const drugs = Array.isArray(rx.drugs) ? rx.drugs : [];
+            const itemNameLower = String(it.itemName || '').toLowerCase();
+            const matchedDrug = drugs.find((d) => {
+              const dName = String(d?.name || '').trim().toLowerCase();
+              return dName && itemNameLower.startsWith(dName);
+            });
+
+            if (matchedDrug) {
+              const drugQty = Math.max(1, Number(matchedDrug.qtyNeeded) || qty);
+              const drugUnit =
+                Number(matchedDrug.unitPrice) ||
+                (Number(matchedDrug.totalPrice) > 0 ? Number(matchedDrug.totalPrice) / drugQty : 0);
+              const drugTotal =
+                Number(matchedDrug.totalPrice) > 0
+                  ? Number(matchedDrug.totalPrice)
+                  : drugUnit * drugQty;
+              if (drugTotal > 0 || drugUnit > 0) {
+                unitPrice = drugUnit;
+                lineTotal = drugTotal;
+              }
+            } else if ((rxItemCounts.get(refId) || 1) === 1) {
+              const rxTotal =
+                Number(rx.totalAmount) ||
+                drugs.reduce(
+                  (acc, d) =>
+                    acc + (Number(d.totalPrice) || Number(d.unitPrice || 0) * Number(d.qtyNeeded || 1)),
+                  0
+                );
+              if (rxTotal > 0) {
+                unitPrice = rxTotal;
+                lineTotal = rxTotal;
+              }
             }
           }
         } else if (it.itemType === 'Diagnostic Test' || it.department === 'Laboratory') {
@@ -182,7 +220,8 @@ export async function POST(req) {
           const adm = await Admission.findOne({ admissionId: refId }).lean();
           if (adm) {
             const admissionTime = new Date(adm.admissionDate).getTime();
-            const stayDays = Math.max(1, Math.ceil(Math.max(0, Date.now() - admissionTime) / (1000 * 60 * 60 * 24)));
+            const endTime = adm.dischargeDate ? new Date(adm.dischargeDate).getTime() : Date.now();
+            const stayDays = Math.max(1, Math.ceil(Math.max(0, endTime - admissionTime) / (1000 * 60 * 60 * 24)));
             const wardUpper = (adm.ward || '').toUpperCase();
             let dailyRate = settings.pricingRules?.dailyBedRateGeneralWard || 1500;
             if (wardUpper.includes('ICU') || wardUpper.includes('INTENSIVE')) {
@@ -211,7 +250,7 @@ export async function POST(req) {
       });
     }
 
-    const numDiscount = Math.max(0, Number(discount) || 0);
+    const numDiscount = Math.min(computedSubtotal, Math.max(0, Number(discount) || 0));
     const netTotal = Math.max(0, computedSubtotal - numDiscount);
 
     // Generate atomic next sequence invoice ID (e.g. INV-1001)

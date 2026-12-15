@@ -26,7 +26,8 @@ export async function GET(req) {
     const shift = searchParams.get('shift') || '';
     const date = searchParams.get('date') || '';
     const search = searchParams.get('search') || '';
-    const limit = parseInt(searchParams.get('limit') || '100', 10);
+    const rawLimit = Number.parseInt(searchParams.get('limit') || '100', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 100;
 
     const query = {};
 
@@ -95,17 +96,13 @@ export async function GET(req) {
       { headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Duty-Rosters GET Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error fetching duty rosters' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error fetching duty rosters');
   }
 }
 
 export async function POST(req) {
   try {
-    const auth = await authenticateRoute(req, 'admin');
+    const auth = await authenticateRoute(req, ['admin', 'receptionist']);
     if (auth instanceof NextResponse) return auth;
 
     await connectDB();
@@ -128,21 +125,25 @@ export async function POST(req) {
 
     if (staffId && staffId.match(/^[0-9a-fA-F]{24}$/)) {
       const u = await User.findById(staffId).select('name role department').lean();
-      if (u) {
-        finalStaffName = u.name;
-        finalRole = u.role ? u.role.charAt(0).toUpperCase() + u.role.slice(1) : role;
+      if (!u) {
+        return NextResponse.json(
+          { success: false, error: 'Selected staff member not found' },
+          { status: 404, headers: NO_CACHE_HEADERS }
+        );
       }
-    } else {
-      // Fallback: lookup user by staffName
-      const u = await User.findOne({ name: new RegExp(escapeRegex(staffName || ''), 'i') }).lean();
-      if (u) {
-        finalStaffId = u._id;
-        finalStaffName = u.name;
-      } else {
-        // Find default doctor or admin
-        const fallbackUser = await User.findOne({ role: 'doctor' }).lean();
-        finalStaffId = fallbackUser?._id;
+      finalStaffName = u.name;
+      finalRole = u.role ? u.role.charAt(0).toUpperCase() + u.role.slice(1) : role;
+    } else if (staffName && staffName.trim()) {
+      const u = await User.findOne({ name: new RegExp(escapeRegex(staffName.trim()), 'i') }).lean();
+      if (!u) {
+        return NextResponse.json(
+          { success: false, error: `Staff member '${staffName}' not found` },
+          { status: 404, headers: NO_CACHE_HEADERS }
+        );
       }
+      finalStaffId = u._id;
+      finalStaffName = u.name;
+      finalRole = u.role ? u.role.charAt(0).toUpperCase() + u.role.slice(1) : role;
     }
 
     if (!finalStaffId || !finalStaffName) {
@@ -168,8 +169,8 @@ export async function POST(req) {
         action: 'CREATE',
         module: 'Schedules',
         description: `Scheduled shift for ${finalStaffName} (${shift}) in ${department} on ${date}`,
-        user: 'Admin Administrator',
-        userRole: 'admin',
+        user: auth.user?.name || 'Admin Administrator',
+        userRole: auth.user?.role || 'admin',
         alert: false,
       });
     } catch (auditErr) {
@@ -185,10 +186,6 @@ export async function POST(req) {
       { status: 201, headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Duty-Rosters POST Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Error creating duty roster' },
-      { status: 500, headers: NO_CACHE_HEADERS }
-    );
+    return handleApiError(error, 'Error creating duty roster');
   }
 }

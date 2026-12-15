@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   Search,
   FileText,
@@ -12,20 +13,34 @@ import {
   RefreshCw,
   CheckCircle2,
   Calendar,
-  User,
-  FlaskConical,
   ShieldCheck,
-  Filter,
   Receipt,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import Sidebar from '@/components/Lab_Technician_Sidebar';
 import Footer from '@/components/Footer';
 import PatientDossierPrintModal from '@/components/PatientDossierPrintModal';
-import { formatLabReportEntries, formatReferringDoctor } from '@/lib/labCatalogUtils';
+import {
+  formatLabReportEntries,
+  formatReferringDoctor,
+  paginateItems,
+  buildPaginationSequence,
+} from '@/lib/labCatalogUtils';
+import { printElementInIframe } from '@/lib/printUtils';
 
-export default function DiagnosticsReports() {
+const REPORTS_PAGE_SIZE = 9;
+const isReportCritical = (rep) => Boolean(rep?.criticalAlert || rep?.priority === 'Emergency');
+
+function DiagnosticsReportsInner() {
+  const searchParams = useSearchParams();
+  const queryOrderId = searchParams.get('orderId');
+  const certPrintRef = useRef(null);
+  const appliedOrderParamRef = useRef('');
+
   const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'critical' | 'routine'
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
   const [selectedReport, setSelectedReport] = useState(null);
   const [dossierPatientId, setDossierPatientId] = useState(null);
   const [reports, setReports] = useState([]);
@@ -39,7 +54,7 @@ export default function DiagnosticsReports() {
       setLoading(true);
       try {
         const [ordersRes, catalogRes] = await Promise.all([
-          fetch('/api/lab-orders?status=Completed&limit=150', { cache: 'no-store' }),
+          fetch('/api/lab-orders?status=Completed&limit=200', { cache: 'no-store' }),
           fetch('/api/lab/tests', { cache: 'no-store' }).catch(() => null),
         ]);
         const data = await ordersRes.json();
@@ -67,15 +82,29 @@ export default function DiagnosticsReports() {
     };
   }, [refreshKey]);
 
+  useEffect(() => {
+    const cleanOrderId = String(queryOrderId || '').trim();
+    if (!cleanOrderId || loading) return;
+    if (appliedOrderParamRef.current === cleanOrderId) return;
+    appliedOrderParamRef.current = cleanOrderId;
+
+    const matched = reports.find(
+      (r) => String(r.orderId || r._id || '').toUpperCase() === cleanOrderId.toUpperCase()
+    );
+    const timer = setTimeout(() => {
+      if (matched) {
+        setSelectedReport(matched);
+      } else {
+        setSearchQuery(cleanOrderId);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [queryOrderId, loading, reports]);
+
   // Filter Reports by Tab and Search
   const filteredReports = useMemo(() => {
     return reports.filter((rep) => {
-      const isCrit =
-        rep.criticalAlert ||
-        rep.priority === 'Emergency' ||
-        (rep.findings || '').toLowerCase().includes('critical') ||
-        (rep.findings || '').toLowerCase().includes('infarction') ||
-        (rep.findings || '').toLowerCase().includes('tachycardia');
+      const isCrit = isReportCritical(rep);
 
       if (activeFilter === 'critical' && !isCrit) return false;
       if (activeFilter === 'routine' && isCrit) return false;
@@ -101,15 +130,18 @@ export default function DiagnosticsReports() {
   }, [reports, activeFilter, searchQuery]);
 
   const criticalCount = useMemo(() => {
-    return reports.filter(
-      (r) =>
-        r.criticalAlert ||
-        r.priority === 'Emergency' ||
-        (r.findings || '').toLowerCase().includes('critical') ||
-        (r.findings || '').toLowerCase().includes('infarction') ||
-        (r.findings || '').toLowerCase().includes('tachycardia')
-    ).length;
+    return reports.filter((r) => isReportCritical(r)).length;
   }, [reports]);
+
+  const reportsPagination = useMemo(
+    () => paginateItems(filteredReports, currentPage, REPORTS_PAGE_SIZE),
+    [filteredReports, currentPage]
+  );
+
+  const reportsPageNumbers = useMemo(
+    () => buildPaginationSequence(reportsPagination.currentPage, reportsPagination.totalPages),
+    [reportsPagination.currentPage, reportsPagination.totalPages]
+  );
 
   return (
     <div className="flex bg-background min-h-screen text-on-surface">
@@ -153,7 +185,10 @@ export default function DiagnosticsReports() {
             <div className="flex items-center gap-1.5 p-1 bg-surface-container/40 rounded-2xl border border-outline-variant/20 overflow-x-auto">
               <button
                 type="button"
-                onClick={() => setActiveFilter('all')}
+                onClick={() => {
+                  setActiveFilter('all');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
                   activeFilter === 'all'
                     ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
@@ -169,7 +204,10 @@ export default function DiagnosticsReports() {
 
               <button
                 type="button"
-                onClick={() => setActiveFilter('critical')}
+                onClick={() => {
+                  setActiveFilter('critical');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
                   activeFilter === 'critical'
                     ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
@@ -185,7 +223,10 @@ export default function DiagnosticsReports() {
 
               <button
                 type="button"
-                onClick={() => setActiveFilter('routine')}
+                onClick={() => {
+                  setActiveFilter('routine');
+                  setCurrentPage(1);
+                }}
                 className={`cursor-pointer px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
                   activeFilter === 'routine'
                     ? 'bg-surface-container-lowest text-primary shadow-xs font-headline'
@@ -206,7 +247,10 @@ export default function DiagnosticsReports() {
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
                 placeholder="Search report archive by patient, order ID..."
                 className="pl-9 pr-4 py-2 text-xs bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:outline-none focus:ring-1 focus:ring-primary w-full sm:w-72"
               />
@@ -215,14 +259,9 @@ export default function DiagnosticsReports() {
 
           {/* Reports Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredReports.map((rep) => {
+            {reportsPagination.pageItems.map((rep) => {
               const repId = rep.orderId || rep._id;
-              const isCritical =
-                rep.criticalAlert ||
-                rep.priority === 'Emergency' ||
-                (rep.findings || '').toLowerCase().includes('critical') ||
-                (rep.findings || '').toLowerCase().includes('infarction') ||
-                (rep.findings || '').toLowerCase().includes('tachycardia');
+              const isCritical = isReportCritical(rep);
 
               return (
                 <div
@@ -330,6 +369,64 @@ export default function DiagnosticsReports() {
               </div>
             )}
           </div>
+
+          {reportsPagination.totalPages > 1 && (
+            <div className="pt-3 border-t border-outline-variant/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs text-outline font-medium">
+                Showing {reportsPagination.startItem}–{reportsPagination.endItem} of{' '}
+                {reportsPagination.totalItems}{' '}
+                {reportsPagination.totalItems === 1 ? 'report' : 'reports'}
+              </span>
+
+              <nav aria-label="Diagnostic reports pagination" className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  disabled={reportsPagination.currentPage <= 1}
+                  onClick={() => setCurrentPage(Math.max(1, reportsPagination.currentPage - 1))}
+                  className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-xs font-semibold text-on-surface hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-1"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Prev</span>
+                </button>
+
+                {reportsPageNumbers.map((token, idx) =>
+                  token === '...' ? (
+                    <span key={`reports-ellipsis-${idx}`} className="px-1.5 text-xs text-outline select-none">
+                      ...
+                    </span>
+                  ) : (
+                    <button
+                      key={token}
+                      type="button"
+                      onClick={() => setCurrentPage(token)}
+                      aria-current={token === reportsPagination.currentPage ? 'page' : undefined}
+                      className={`cursor-pointer min-w-[30px] px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                        token === reportsPagination.currentPage
+                          ? 'bg-primary text-on-primary shadow-xs'
+                          : 'border border-outline-variant/30 bg-surface-container-lowest text-on-surface hover:bg-surface-container'
+                      }`}
+                    >
+                      {token}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={reportsPagination.currentPage >= reportsPagination.totalPages}
+                  onClick={() =>
+                    setCurrentPage(
+                      Math.min(reportsPagination.totalPages, reportsPagination.currentPage + 1)
+                    )
+                  }
+                  className="cursor-pointer px-2.5 py-1.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest text-xs font-semibold text-on-surface hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center gap-1"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </nav>
+            </div>
+          )}
         </div>
 
         {/* Detailed Diagnostic Certificate Modal */}
@@ -352,7 +449,7 @@ export default function DiagnosticsReports() {
               </div>
 
               {/* Certificate Body */}
-              <div className="p-6 md:p-8 space-y-5 overflow-y-auto text-xs flex-1">
+              <div ref={certPrintRef} className="p-6 md:p-8 space-y-5 overflow-y-auto text-xs flex-1">
                 {/* Hospital Masthead */}
                 <div className="flex justify-between items-start border-b border-outline-variant/15 pb-4">
                   <div>
@@ -422,15 +519,21 @@ export default function DiagnosticsReports() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-outline-variant/10">
-                            {metricRows.map((row) => (
-                              <tr key={row.name} className="hover:bg-surface-container/30">
+                            {metricRows.map((row, idx) => (
+                              <tr key={`${row.name}-${idx}`} className="hover:bg-surface-container/30">
                                 <td className="p-2.5 font-bold text-primary">{row.name}</td>
                                 <td className="p-2.5 font-bold text-on-surface">{row.value}</td>
                                 <td className="p-2.5 text-outline">{row.referenceRange || '—'}</td>
                                 <td className="p-2.5 text-right">
-                                  <span className="text-[10px] text-emerald-600 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                                    Recorded
-                                  </span>
+                                  {isReportCritical(selectedReport) ? (
+                                    <span className="text-[10px] text-rose-600 font-bold bg-rose-500/10 px-2 py-0.5 rounded-full">
+                                      Review Alert
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-emerald-600 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full">
+                                      Recorded
+                                    </span>
+                                  )}
                                 </td>
                               </tr>
                             ))}
@@ -471,11 +574,16 @@ export default function DiagnosticsReports() {
                 </div>
 
                 {/* Footer Controls */}
-                <div className="pt-2 flex items-center justify-between border-t border-outline-variant/10">
+                <div className="pt-2 flex items-center justify-between border-t border-outline-variant/10 print:hidden">
                   {selectedReport.patientId === 'WALK-IN' ? (
                     <button
                       type="button"
-                      onClick={() => window.print()}
+                      onClick={() =>
+                        printElementInIframe(
+                          certPrintRef.current,
+                          `Diagnostic Report - ${selectedReport.orderId || selectedReport._id}`
+                        )
+                      }
                       className="cursor-pointer px-4 py-2 border border-outline-variant/30 rounded-xl font-bold hover:bg-surface-container flex items-center gap-1.5 text-primary transition-colors"
                     >
                       <Printer className="w-3.5 h-3.5" />
@@ -517,5 +625,22 @@ export default function DiagnosticsReports() {
         <Footer />
       </main>
     </div>
+  );
+}
+
+export default function DiagnosticsReports() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-screen bg-background">
+          <div className="flex items-center gap-2 text-sm text-outline">
+            <RefreshCw className="w-4 h-4 animate-spin text-primary" />
+            <span>Loading Diagnostic Reports Archive...</span>
+          </div>
+        </div>
+      }
+    >
+      <DiagnosticsReportsInner />
+    </Suspense>
   );
 }

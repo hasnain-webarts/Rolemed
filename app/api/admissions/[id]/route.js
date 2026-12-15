@@ -70,6 +70,12 @@ export async function PATCH(req, { params }) {
 
     // If discharging patient
     if (body.status === 'Discharged') {
+      if (admission.status === 'Discharged') {
+        return NextResponse.json(
+          { success: false, error: `Admission ${admission.admissionId} is already discharged.` },
+          { status: 409 }
+        );
+      }
       const topologyType = mongoose.connection?.client?.topology?.description?.type;
       const supportsTransactions = ['ReplicaSetWithPrimary', 'Sharded'].includes(topologyType);
 
@@ -139,10 +145,10 @@ export async function PATCH(req, { params }) {
         );
       }
 
-      // Synchronize Bed Asset Fleet status in Equipment collection
+      // Synchronize Bed Asset Fleet status in Equipment collection (scoped by ward)
       try {
         await Equipment.findOneAndUpdate(
-          { category: 'Hospital Bed', bedNumber: admission.bedNumber },
+          { category: 'Hospital Bed', department: admission.ward, bedNumber: admission.bedNumber },
           {
             $set: {
               status: 'Operational',
@@ -207,6 +213,7 @@ export async function PATCH(req, { params }) {
       // Check if target bed is currently undergoing biomedical maintenance
       const targetBedAsset = await Equipment.findOne({
         category: 'Hospital Bed',
+        department: targetWard,
         bedNumber: targetBed,
         isArchived: false,
       });
@@ -238,7 +245,7 @@ export async function PATCH(req, { params }) {
       // Release previous bed in Equipment fleet
       try {
         await Equipment.findOneAndUpdate(
-          { category: 'Hospital Bed', bedNumber: transferEvent.fromBed },
+          { category: 'Hospital Bed', department: transferEvent.fromWard, bedNumber: transferEvent.fromBed },
           {
             $set: {
               status: 'Operational',
@@ -254,7 +261,7 @@ export async function PATCH(req, { params }) {
           await targetBedAsset.save();
         } else {
           await Equipment.findOneAndUpdate(
-            { category: 'Hospital Bed', bedNumber: targetBed },
+            { category: 'Hospital Bed', department: targetWard, bedNumber: targetBed },
             {
               $set: {
                 status: 'In Use',
@@ -270,10 +277,10 @@ export async function PATCH(req, { params }) {
       admission.ward = targetWard;
       admission.bedNumber = targetBed;
 
-      // Update patient assignedBed
+      // Update patient assignedBed using unified format matching POST
       await Patient.findOneAndUpdate(
         { patientId: admission.patientId },
-        { $set: { assignedBed: `${targetWard} - Bed ${targetBed}` } }
+        { $set: { assignedBed: `${targetWard} (${targetBed})` } }
       );
 
       // Audit log
@@ -291,13 +298,12 @@ export async function PATCH(req, { params }) {
       }
     }
 
-    // Regular update with strict allowlist (prevent mass assignment of admissionId, patientId, etc.)
+    // Regular update with strict allowlist (status transitions handled explicitly above)
     const allowedFields = [
       'doctorName',
       'admittingDiagnosis',
       'admissionDate',
       'dischargeDate',
-      'status',
       'notes',
     ];
     for (const field of allowedFields) {
@@ -313,11 +319,7 @@ export async function PATCH(req, { params }) {
       admission,
     });
   } catch (error) {
-    console.error('[API Admission [id] PATCH Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to update admission' },
-      { status: 500 }
-    );
+    return handleApiError(error, 'Failed to update admission');
   }
 }
 
@@ -361,10 +363,6 @@ export async function DELETE(req, { params }) {
       message: `Admission record ${admission.admissionId} deleted`,
     });
   } catch (error) {
-    console.error('[API Admission [id] DELETE Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to delete admission' },
-      { status: 500 }
-    );
+    return handleApiError(error, 'Failed to delete admission');
   }
 }

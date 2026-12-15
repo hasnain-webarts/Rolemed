@@ -8,6 +8,7 @@ import User from '@/models/User';
 import AuditLog from '@/models/AuditLog';
 import { dispatchNotification } from '@/lib/notificationService';
 import escapeRegex from '@/lib/escapeRegex';
+import { allocateDoctorQueueNumber } from '@/lib/queueUtils';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -155,7 +156,7 @@ export async function POST(req) {
       // 2. Check weekly consulting schedule
       if (doctor.weeklySchedule && doctor.weeklySchedule.length > 0) {
         const dateObj = new Date(`${date}T12:00:00Z`);
-        const dayOfWeek = dateObj.toLocaleDateString('en-US', { weekday: 'long' });
+        const dayOfWeek = dateObj.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
         const daySlot = doctor.weeklySchedule.find(
           (s) => s.day && s.day.toLowerCase() === dayOfWeek.toLowerCase()
         );
@@ -178,26 +179,28 @@ export async function POST(req) {
 
     // Lookup patient to verify existence and get accurate name
     const patient = await Patient.findOne({ patientId: patientId.toUpperCase() });
-    if (patient && !patientName) {
+    if (!patient) {
+      return NextResponse.json(
+        { success: false, error: `Patient '${patientId.toUpperCase()}' not found in hospital registry` },
+        { status: 404, headers: NO_CACHE_HEADERS }
+      );
+    }
+    if (!patientName) {
       patientName = patient.name;
     }
 
     const assignedId = appointmentId || (await Appointment.generateNextAppointmentId());
 
-    // Calculate queue number for that doctor on that date
-    const countForDay = await Appointment.countDocuments({
-      date,
-      doctorName,
-      status: { $ne: 'Cancelled' },
-    });
-    const queueNumber = countForDay + 1;
+    // Atomically allocate queue number for that doctor on that date
+    const queueNumber = await allocateDoctorQueueNumber(date, doctorName);
     const finalTime = time && time.trim() ? time.trim() : `Token #${String(queueNumber).padStart(2, '0')}`;
 
     const appointment = await Appointment.create({
       appointmentId: assignedId,
-      patient: patient ? patient._id : undefined,
+      patient: patient._id,
       patientId: patientId.toUpperCase(),
-      patientName: patientName || 'Patient',
+      patientName: patientName || patient.name,
+      doctor: doctor?._id,
       doctorName,
       date,
       time: finalTime,
@@ -214,8 +217,8 @@ export async function POST(req) {
         action: 'CREATE',
         module: 'Appointments',
         description: `Booked appointment ${appointment.appointmentId} for ${appointment.patientName} with ${doctorName} on ${date}`,
-        user: 'Reception Desk',
-        userRole: 'receptionist',
+        user: auth.user?.name || 'Reception Desk',
+        userRole: auth.user?.role || 'receptionist',
         alert: false,
       });
     } catch (auditErr) {
@@ -252,10 +255,6 @@ export async function POST(req) {
       { status: 201, headers: NO_CACHE_HEADERS }
     );
   } catch (error) {
-    console.error('[API Appointments POST Error]:', error);
-    return NextResponse.json(
-      { success: false, error: error.message || 'Failed to book appointment' },
-      { status: 500 }
-    );
+    return handleApiError(error, 'Failed to book appointment');
   }
 }

@@ -86,10 +86,25 @@ AppointmentSchema.index({ patientId: 1, createdAt: -1 });
 AppointmentSchema.index({ date: 1, status: 1, queueNumber: 1 });
 
 AppointmentSchema.statics.generateNextAppointmentId = async function () {
+  let maxNum = 100;
+  try {
+    const records = await this.find({ appointmentId: /^APT-\d+$/ })
+      .select('appointmentId')
+      .lean();
+    for (const r of records) {
+      const m = r.appointmentId?.match(/^APT-(\d+)$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+  } catch {
+    // Fallback to default seedFloor
+  }
   return await Counter.getNextSequence('appointmentId', {
     prefix: 'APT-',
     padLength: 3,
-    seedFloor: 101,
+    seedFloor: maxNum + 1,
   });
 };
 
